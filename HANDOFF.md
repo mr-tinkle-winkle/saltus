@@ -52,6 +52,16 @@ leaderboards pick it up from there.
   500 Hz monitor, Syncthing between two machines. Drawing a frame costs about 0.3 ms of Python, so 500 Hz should
   fit, but look at "Flash, measured" after a field of view run.
 
+## Planned next
+- **Themes** (2026-12-16): he wants full themes, not the plain kit look. Layout, icons, wording and animation all change,
+  not just colors. Ten concepts are on a board called "Saltus theme concepts"; he picks before anything is built. Drills
+  themselves must look and time the same in every theme, or scores stop being comparable.
+- **Meditation and mental relaxation** (2026-12-16): he asked for meditation and maybe other kinds. Nothing is designed
+  yet. Suggestions to put to him, none agreed: breath pacing, breath counting (lose count, start over), open
+  monitoring with a soft bell, body scan, a quiet sound or visual focus, and a one-minute cool-down after a session.
+  Suggested rules: no scores, PRs or leaderboards, and Go never picks it. Time sat could go on the Progress page.
+  Ask whether it should sync to friends: everything else does.
+
 ## Ideas not started
 - Difficulty numbers (`par`, deadlines, step sizes) are educated guesses. Tune them once there are real runs.
 - Spoken debate drills; matching friends' dailies over time; a drill that mixes peripheral vision with a central task.
