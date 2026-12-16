@@ -1,0 +1,556 @@
+"""Where drills run: one canvas, and the plan that decides what goes on it."""
+from __future__ import annotations
+
+import os
+import random
+import statistics
+import time
+import uuid
+
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
+
+from .. import challenges as ch
+from .. import training as tr
+from ..drills import CHECK, DRILLS, TRAINING
+from ..drills.base import Ctx, Options, T, dim, label, panel
+
+
+class _Canvas:
+    """Mixed into a GL widget (normal) or a plain one (no GL, and the tests)."""
+
+    def setup(self, stage):
+        self.stage = stage
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.NoFocus)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.stage.on_mouse(e.position().x(), e.position().y())
+        e.accept()
+
+    mouseDoubleClickEvent = mousePressEvent          # fast clicking must not lose every second click
+
+    def mouseReleaseEvent(self, e):
+        self.stage.on_release(e.position().x(), e.position().y())
+
+    def mouseMoveEvent(self, e):
+        self.stage.on_move(e.position())
+
+
+class RasterCanvas(_Canvas, QWidget):
+    def __init__(self, stage):
+        QWidget.__init__(self)
+        self.setup(stage)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        self.stage.render_to(p, self.width(), self.height())
+        p.end()
+        QTimer.singleShot(0, self.stage.on_swapped)
+
+
+def make_canvas(stage):
+    if os.environ.get("SALTUS_RASTER") or QApplication.platformName() in ("offscreen", "minimal"):
+        return RasterCanvas(stage)
+    try:
+        from PySide6.QtGui import QSurfaceFormat
+        from PySide6.QtOpenGLWidgets import QOpenGLWidget
+    except ImportError:
+        return RasterCanvas(stage)
+
+    class GLCanvas(_Canvas, QOpenGLWidget):
+        def __init__(self, stage):
+            QOpenGLWidget.__init__(self)
+            f = QSurfaceFormat.defaultFormat()
+            f.setSamples(4)
+            f.setSwapInterval(1)
+            self.setFormat(f)
+            self.setup(stage)
+            self.frameSwapped.connect(stage.on_swapped)
+
+        def paintGL(self):
+            p = QPainter(self)
+            self.stage.render_to(p, self.width(), self.height())
+            p.end()
+    return GLCanvas(stage)
+
+
+class Leg:
+    def __init__(self, drill: str, level: float, seconds: float, mode: str, key="", why="", adaptive=True, climb=False, seed=None):
+        self.drill, self.level, self.seconds, self.mode, self.key, self.why = drill, level, seconds, mode, key, why
+        self.adaptive, self.climb, self.seed = adaptive, climb, seed or uuid.uuid4().hex
+
+
+class Plan:
+    """What to run, one leg at a time.  ``after`` sees each finished leg and returns extra summary lines."""
+    title = ""
+    strict = False                    # no pausing, no explanations
+    auto = False                      # don't wait for a key between legs
+
+    def __init__(self, store):
+        self.store = store
+        self.done: list[tuple[Leg, dict]] = []
+
+    def next(self) -> "Leg | None": ...
+
+    def after(self, leg: Leg, res: dict, hz: float) -> None:
+        self.done.append((leg, res))
+
+    def summary(self) -> dict:
+        """{"title", "big", "sub", "rows": [(name, value, note)]}"""
+
+    def _leg(self, drill, seconds, mode, why="") -> Leg:
+        return Leg(drill, self.store.level(drill, DRILLS[drill].start_level), seconds, mode, why=why)
+
+    def _save(self, leg, r, hz, score=None, **more):
+        return self.store.add_run(drill=leg.drill, mode=leg.mode, key=leg.key, level=r["level"], value=r["value"], score=score, trials=r["trials"],
+                                  correct=r["correct"], rt_ms=r["rt_ms"], hz=hz, seconds=r["seconds"], seed=leg.seed, detail=dict(r["detail"], **more))
+
+
+def usable(store) -> list[str]:
+    off = set(store.get("drills_off", []))
+    mute = not store.get("sound", True)
+    got = [d.id for d in TRAINING if d.id not in off and not (mute and d.id == "pitch")]
+    return got or [d.id for d in TRAINING]
+
+
+class Practice(Plan):
+    """Go, sessions, the adaptive gauntlet, or one chosen drill."""
+
+    def __init__(self, store, seconds: "float | None", mixed=False, only: "str | None" = None, first: "tuple | None" = None, rng=None):
+        super().__init__(store)
+        self.total, self.mixed, self.only, self.first, self.rng = seconds, mixed, only, first, rng or random.Random()
+        self.auto = mixed
+        self.title = "Adaptive gauntlet" if mixed else DRILLS[only].name if only else "Session" if seconds != 0 else "Go"
+        self.spent = 0.0
+        self.last = None
+
+    def next(self):
+        if self.only:
+            return self._leg(self.only, 90, "practice") if not self.done else None
+        if self.total == 0 and self.done:                       # a single Go
+            return None
+        if self.total and self.spent >= self.total - 20:
+            return None
+        if self.first:
+            (d, why), self.first = self.first, None
+        else:
+            d, why = tr.pick(tr.drill_stats(self.store, usable(self.store)), self.last, self.rng, avoid=[l.drill for l, _ in self.done[-3:]])
+        self.last = d
+        return self._leg(d, self.rng.uniform(30, 90), "gauntlet", why) if self.mixed else self._leg(d, 90, "practice", why)
+
+    def after(self, leg, r, hz):
+        super().after(leg, r, hz)
+        self.spent += r["seconds"]
+        usual = [x["level"] for x in self.store.runs(leg.drill, (leg.mode,), device=self.store.device) if x["level"] is not None][-10:]
+        r["usual"] = statistics.fmean(usual) if len(usual) >= 3 else None
+        self._save(leg, r, hz)
+        self.store.set_level(leg.drill, r["next_level"])
+
+    def summary(self):
+        rows = []
+        for leg, r in self.done:
+            d = DRILLS[leg.drill]
+            rows.append((d.name, d.fmt(r["value"]) if r["value"] is not None else "too short to say", versus(d, r)))
+        n = sum(r["trials"] for _, r in self.done)
+        ok = sum(r["correct"] for _, r in self.done)
+        if len(rows) == 1:
+            d, r = DRILLS[self.done[0][0].drill], self.done[0][1]
+            return {"title": d.name, "big": rows[0][1], "sub": rows[0][2] or f"{ok} of {n} right", "rows": facts(d, r)}
+        return {"title": self.title, "big": f"{self.spent / 60:.0f} min", "sub": f"{len({l.drill for l, _ in self.done})} drills, {ok} of {n} right", "rows": rows}
+
+
+def versus(d, r) -> str:
+    if r.get("usual") is None or r["level"] is None:
+        return ""
+    diff = r["level"] - r["usual"]
+    return "about your usual" if abs(diff) < 2 else "above your usual" if diff > 0 else "below your usual"
+
+
+def facts(d, r) -> list:
+    out = [("Right", f"{r['correct']} of {r['trials']}", "")] if not d.blocks else []
+    if r["rt_ms"]:
+        out.append(("Typical answer time", f"{r['rt_ms'] / 1000:.2f} s" if r["rt_ms"] > 1500 else f"{r['rt_ms']:.0f} ms", ""))
+    x = r["detail"]
+    if x.get("shown_ms"):
+        out.append(("Flash, measured", f"{x['shown_ms']} ms", f"{x['dropped']} redone after a dropped frame" if x.get("dropped") else ""))
+    if "switch_cost_ms" in x:
+        out.append(("Extra time when the rule changes", f"{x['switch_cost_ms']} ms", ""))
+    if "stopped" in x:
+        out.append(("Stopped in time", x["stopped"], "about half is the aim"))
+    if "typical_error" in x:
+        out.append(("Typical error", d.fmt(x["typical_error"]), ""))
+    if "false_alarms" in x:
+        out += [("Matches caught", f"{x['hits']} of {x['hits'] + x['missed']}", ""), ("False alarms", str(x["false_alarms"]), "")]
+    if "centre" in x:
+        out.append(("Center / edge right", f"{x['centre']} / {x['edge']}", ""))
+    return out
+
+
+class Fixed(Plan):
+    """A challenge or the daily."""
+    strict = True
+
+    def __init__(self, store, c: ch.Challenge, mode="challenge", key=None):
+        super().__init__(store)
+        self.c, self.mode, self.key = c, mode, key or c.id
+        self.title = c.name if c.kind == "gauntlet" else f"{DRILLS[c.legs[0][0]].name}: {c.name}"
+        self.i, self.total, self.before, self.first_try = 0, None, None, True
+
+    def next(self):
+        if self.i >= len(self.c.legs):
+            return None
+        d, lv, s = self.c.legs[self.i]
+        self.i += 1
+        return Leg(d, lv, s, "leg", self.key, adaptive=False, climb=self.c.kind == "climb", seed=f"{self.key}/{self.i}" if self.mode == "daily" else None)
+
+    def after(self, leg, r, hz):
+        super().after(leg, r, hz)
+        if self.i < len(self.c.legs):
+            return
+        rs = [x for _, x in self.done]
+        self.total = ch.score(self.c, rs)
+        self.before = self.store.best(self.key, self.c.lower_better)
+        self.first_try = not self.store.runs(modes=(self.mode,), key=self.key)
+        one = len(rs) == 1
+        self.store.add_run(drill=self.c.legs[0][0] if one else "", mode=self.mode, key=self.key, level=rs[0]["level"] if one else None,
+                           value=rs[0]["value"] if one else None, score=self.total, trials=sum(x["trials"] for x in rs),
+                           correct=sum(x["correct"] for x in rs), rt_ms=rs[0]["rt_ms"] if one else None, hz=hz, seconds=sum(x["seconds"] for x in rs),
+                           detail={"legs": {l.drill: round(ch.leg_points(l.drill, x)) for l, x in self.done}} if not one else rs[0]["detail"])
+
+    @property
+    def is_pr(self) -> bool:
+        if self.mode != "challenge" or self.total is None:
+            return False
+        if self.before is None:
+            return True
+        return self.total < self.before["score"] if self.c.lower_better else self.total > self.before["score"]
+
+    def summary(self):
+        rows = [(DRILLS[l.drill].name, f"{ch.leg_points(l.drill, r):.0f}", f"{r['correct']} of {r['trials']} right") for l, r in self.done] \
+            if len(self.done) > 1 else facts(DRILLS[self.done[0][0].drill], self.done[0][1])
+        if self.mode == "daily":
+            sub = "Today's score" if self.first_try else "Practice run. Your first try today is the one that counts."
+        elif self.total is None:
+            sub = "Not enough answers to score"
+        elif self.before is None:
+            sub = "First PR on this device"
+        elif self.is_pr:
+            sub = f"New PR. The old one was {self.c.fmt(self.before['score'])}."
+        else:
+            sub = f"Your PR is {self.c.fmt(self.before['score'])}"
+        return {"title": self.title, "big": self.c.fmt(self.total), "sub": sub, "rows": rows, "star": self.is_pr}
+
+
+class Check(Plan):
+    """The transfer check: four unpractised tasks, always the same length and ramp."""
+    strict = True
+    title = "Transfer check"
+
+    def __init__(self, store, number: int):
+        super().__init__(store)
+        self.number, self.i = number, 0
+
+    def next(self):
+        if self.i >= len(CHECK):
+            return None
+        d = CHECK[self.i]
+        self.i += 1
+        return Leg(d.id, 0, d.seconds, "check", str(self.number), adaptive=False)
+
+    def after(self, leg, r, hz):
+        super().after(leg, r, hz)
+        if self.i == len(CHECK):                              # all or nothing
+            for l, x in self.done:
+                self._save(l, x, hz, score=round(x["net"], 1))
+
+    def summary(self):
+        return {"title": self.title, "big": f"Check {self.number}", "sub": "Saved. See how it compares on the Check page.",
+                "rows": [(DRILLS[l.drill].name, f"{r['net']:.0f}", f"{r['correct']} of {r['trials']} right") for l, r in self.done]}
+
+
+class Stage(QWidget):
+    closed = Signal()
+    finished = Signal(object)                  # the Plan
+
+    def __init__(self, store, sound, parent=None, clock=time.perf_counter):
+        super().__init__(parent)
+        self.store, self.sound, self.clock = store, sound, clock
+        self.setFocusPolicy(Qt.StrongFocus)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.canvas = make_canvas(self)
+        lay.addWidget(self.canvas)
+        self.plan = self.leg = self.drill = None
+        self.state = "idle"                    # card | run | paused | summary
+        self.since = 0.0
+        self.offset = 0.0
+        self.mouse = QPointF(-1, -1)
+        self.buttons = Options([])
+        self.swaps: list[float] = []
+        self.retry = None
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self.canvas.update)
+
+    # ---- clock
+    @property
+    def now(self) -> float:
+        return self.clock() - self.offset
+
+    def screen_hz(self) -> float:
+        s = self.screen()
+        return float(s.refreshRate()) if s and s.refreshRate() > 20 else 60.0
+
+    def real_hz(self) -> float:
+        """What the canvas really ran at, when a smooth drill gave enough frames to tell."""
+        if len(self.swaps) < 60:
+            return self.screen_hz()
+        gap = statistics.median(b - a for a, b in zip(self.swaps, self.swaps[1:]))
+        return round(1 / gap, 1) if gap > 0 else self.screen_hz()
+
+    # ---- running a plan
+    def start(self, plan: Plan, retry=None) -> None:
+        self.plan, self.retry = plan, retry
+        self.offset = 0.0
+        self.sound.refresh()
+        self.sound.preload()
+        self._next_leg()
+        self.setFocus()
+
+    def _enter(self, state) -> None:
+        self.state, self.since = state, self.clock()
+        self.canvas.setCursor(Qt.BlankCursor if state == "run" and self.drill.id in ("stop", "switch", "nback", "rhythm") else Qt.ArrowCursor)
+        self.timer.start(16)
+        self.canvas.update()
+
+    def _next_leg(self) -> None:
+        self.leg = self.plan.next()
+        if self.leg is None:
+            return self._finish()
+        l, d = self.leg, DRILLS[self.leg.drill]
+        self.new_to_you = not self.store.runs(l.drill)
+        content = self.store if not (self.plan.strict and getattr(self.plan, "mode", "") == "daily") else None
+        self.swaps = []
+        self.drill = d(Ctx(level=l.level, seconds=l.seconds, adaptive=l.adaptive, climb=l.climb, seed=l.seed, hz=self.screen_hz(), sound=self.sound,
+                           store=content, teach=not self.plan.strict and self.store.get("explain", True), hunting=l.adaptive and self.new_to_you))
+        self._enter("card")
+
+    def _begin(self) -> None:
+        self.drill.begin(self.now)
+        self._enter("run")
+
+    def _leg_done(self) -> None:
+        d, r = self.drill, self.drill.result()
+        r["next_level"] = d.level if d.id != "stop" or r["level"] is None else max(0.0, r["level"])
+        self.plan.after(self.leg, r, self.real_hz() if d.smooth else self.screen_hz())
+        self._next_leg()
+
+    def _finish(self) -> None:
+        if not self.plan.done:
+            return self.leave()
+        self.drill = None
+        self.info = self.plan.summary()
+        self.buttons = Options(["Again", "Done"] + (["Copy result"] if getattr(self.plan, "mode", "") == "daily" else []), 3 if getattr(self.plan, "mode", "") == "daily" else 2)
+        self.copied = False
+        self.sound.play("pr" if self.info.get("star") else "done")
+        self._enter("summary")
+        self.finished.emit(self.plan)
+
+    def leave(self) -> None:
+        """Esc.  An unfinished practice run is kept if there's enough of it to mean something."""
+        d = self.drill
+        if self.state in ("run", "paused") and d is not None and not self.plan.strict and d.n >= 5 and d.elapsed >= min(30, self.leg.seconds * .4):
+            r = d.result()
+            r["next_level"] = d.level if d.id != "stop" or r["level"] is None else max(0.0, r["level"])
+            self.plan.after(self.leg, r, self.screen_hz())
+            self.finished.emit(self.plan)
+        self.timer.stop()
+        self.state, self.drill = "idle", None
+        self.closed.emit()
+
+    # ---- frames
+    def render_to(self, p: QPainter, w: int, h: int) -> None:
+        p.fillRect(QRectF(0, 0, w, h), T().window())
+        if self.state == "idle":
+            return
+        if self.state == "run":
+            self.drill.mouse = self.mouse
+            self.drill.tick(self.now)
+            if self.drill.done:
+                QTimer.singleShot(0, self._done_once)
+            self.drill.paint(p, w, h)
+            self._hud(p, w, h)
+        else:
+            p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
+            getattr(self, "_draw_" + self.state)(p, w, h, min(w, h) / 1000)
+
+    def _done_once(self) -> None:
+        if self.state == "run" and self.drill and self.drill.done:
+            self._leg_done()
+
+    def on_swapped(self) -> None:
+        if self.state != "run" or self.drill is None:
+            return
+        t = self.now
+        self.drill.swapped(t)
+        if self.drill.smooth:
+            self.swaps = self.swaps[-2000:] + [t]
+            if not self.timer.isActive() or not isinstance(self.canvas, RasterCanvas):
+                self.canvas.update()              # straight on to the next refresh
+
+    def _hud(self, p, w, h) -> None:
+        d, u = self.drill, min(w, h) / 1000
+        if d.ctx.climb:
+            label(p, QRectF(w - 240 * u, 14 * u, 220 * u, 34 * u), f"{d.correct}   " + "● " * d.lives + "○ " * (3 - d.lives), 22 * u, color=dim(.7), align=Qt.AlignRight)
+        else:
+            f = min(1.0, d.elapsed / max(1, d.ctx.seconds)) if not d.blocks else max(0, d.i) / len(d.seq[0])
+            p.fillRect(QRectF(0, 0, w, 3), T().accent())
+            p.fillRect(QRectF(0, 0, w * f, 3), dim(.7))
+
+    def _draw_card(self, p, w, h, u) -> None:
+        d, l = self.drill, self.leg
+        full = self.new_to_you or not self.plan.auto
+        name = d.name if len(getattr(self.plan, "c", ch.GAUNTLET).legs) > 1 or not self.plan.strict else self.plan.title
+        label(p, QRectF(0, h * .16, w, 80 * u), name, 58 * u, True)
+        sub = l.why and l.why[0].upper() + l.why[1:] or d.blurb
+        label(p, QRectF(w * .1, h * .25, w * .8, 44 * u), sub, 25 * u, color=dim(.7))
+        if full:
+            for i, t in enumerate(d.how):
+                label(p, QRectF(w * .08, h * .35 + i * 66 * u, w * .84, 62 * u), t, 28 * u, fit=True)
+        r = QRectF(w / 2 - 330 * u, h * .62, 660 * u, 70 * u)
+        panel(p, r, T().surface(), T().border())
+        label(p, r, d.keys, 27 * u, True, fit=True)
+        if self.plan.auto and not self.new_to_you:
+            left = 2.6 - (self.clock() - self.since)
+            p.fillRect(QRectF(w / 2 - 200 * u, h * .75, 400 * u * max(0, left / 2.6), 4), T().text())
+            if left <= 0:
+                QTimer.singleShot(0, lambda: self.state == "card" and self._begin())
+        else:
+            label(p, QRectF(0, h * .75, w, 50 * u), "Space to start", 28 * u)
+            extra = f"Starting from {d.fmt(d.value(l.level))}" if l.adaptive and not d.blocks and not self.new_to_you else ""
+            if d.id == "ufov" and not extra:
+                extra = f"Your screen can flash for {1000 / self.screen_hz():.1f} ms at the shortest ({self.screen_hz():.0f} Hz)"
+            if d.needs_sound and not self.sound.on:
+                extra = "Sound is off, so the letters are shown instead" if d.id == "nback" else "This one needs sound. Turn it on in Settings."
+            label(p, QRectF(0, h * .81, w, 40 * u), extra, 21 * u, color=dim())
+
+    def _draw_paused(self, p, w, h, u) -> None:
+        label(p, QRectF(0, h * .36, w, 90 * u), "Stop here?" if self.plan.strict else "Paused", 60 * u, True)
+        label(p, QRectF(0, h * .47, w, 50 * u), "The clock is still running. Leaving now throws this attempt away." if self.plan.strict else
+              f"{self.drill.name}, {self.drill.correct} of {self.drill.n} right so far", 25 * u, color=dim(.7))
+        self.buttons.draw(p, QRectF(w / 2 - 300 * u, h * .58, 600 * u, 72 * u), 26 * u, self.mouse)
+
+    def _draw_summary(self, p, w, h, u) -> None:
+        s = self.info
+        label(p, QRectF(0, h * .1, w, 50 * u), s["title"], 30 * u, color=dim(.8))
+        label(p, QRectF(0, h * .16, w, 130 * u), ("★ " if s.get("star") else "") + s["big"], 100 * u, True)
+        label(p, QRectF(w * .05, h * .16 + 135 * u, w * .9, 46 * u), s["sub"], 27 * u)
+        rows = s["rows"][-9:]
+        bw, rh = min(w * .86, 860 * u), min(52 * u, 400 * u / max(1, len(rows)))
+        for i, (a, b, c) in enumerate(rows):
+            y = h * .4 + i * rh
+            x = (w - bw) / 2
+            p.fillRect(QRectF(x, y + rh - 1, bw, 1), T().accent())
+            left, right = Qt.AlignLeft | Qt.AlignVCenter, Qt.AlignRight | Qt.AlignVCenter
+            label(p, QRectF(x, y, bw * .42, rh), a, 24 * u, align=left, fit=True)
+            label(p, QRectF(x + bw * .42, y, bw * .2, rh), b, 24 * u, True, align=right, fit=True)
+            label(p, QRectF(x + bw * .65, y, bw * .35, rh), c, 20 * u, color=dim(.7), align=right, fit=True)
+        bw = (300 if len(self.buttons.texts) == 2 else 270) * len(self.buttons.texts) * u
+        self.buttons.draw(p, QRectF((w - bw) / 2, h * .86, bw, 72 * u), 25 * u, self.mouse)
+        if self.copied:
+            label(p, QRectF(0, h * .94, w, 36 * u), "Copied", 20 * u, color=dim(.8))
+
+    def result_text(self) -> str:
+        p = self.plan
+        return f"Saltus daily {p.key}: {p.total:.0f}  (" + ", ".join(f"{DRILLS[l.drill].name} {ch.leg_points(l.drill, r):.0f}" for l, r in p.done) + ")"
+
+    # ---- input
+    def _choose(self, i) -> None:
+        if i is None:
+            return
+        if self.state == "paused":
+            if i == 0:
+                self._resume()
+            else:
+                self.leave()
+        elif self.state == "summary":
+            if i == 0 and self.retry:
+                self.start(self.retry(), self.retry)
+            elif i == 2:
+                QApplication.clipboard().setText(self.result_text())
+                self.copied = True
+            else:
+                self.leave()
+
+    def pause(self) -> None:
+        if self.state != "run":
+            return
+        self.buttons = Options(["Carry on", "Leave"], 2)
+        self._enter("paused")
+
+    def _resume(self) -> None:
+        if not self.plan.strict:
+            self.offset += self.clock() - self.since
+            if not self.drill.blocks and self.drill.phase != "feedback":
+                self.drill.now = self.now
+                self.drill._next()                     # a fresh question, not one you could study while paused
+        self._enter("run")
+
+    def on_mouse(self, x, y) -> None:
+        self.mouse = QPointF(x, y)
+        if self.state == "run":
+            self.drill.now = self.now
+            self.drill.mouse_press(x, y)
+        elif self.state == "card":
+            if self.clock() - self.since > .25 and not (self.plan.auto and not self.new_to_you):
+                self._begin()
+        else:
+            self._choose(self.buttons.hit(x, y))
+
+    def on_release(self, x, y) -> None:
+        if self.state == "run":
+            self.drill.now = self.now
+            self.drill.release(x, y)
+
+    def on_move(self, q) -> None:
+        self.mouse = q
+
+    def keyPressEvent(self, e) -> None:
+        if e.isAutoRepeat():
+            return
+        k = e.key()
+        if self.state == "run":
+            if k == Qt.Key_Escape:
+                self.pause()
+            else:
+                self.drill.now = self.now
+                self.drill.press(k, e.text())
+        elif self.state == "card":
+            if k == Qt.Key_Escape:
+                if self.plan.done and not self.plan.strict:
+                    self.drill = None
+                    self._finish()
+                else:
+                    self.leave()
+            elif k in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) and self.clock() - self.since > .2:
+                self._begin()
+        elif self.state == "paused":
+            self._choose(0 if k in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) else 1 if k == Qt.Key_Escape else self.buttons.key(k))
+        elif self.state == "summary":
+            self._choose(1 if k in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.clock() - self.since > .4 else self.buttons.key(k))
+
+    def keyReleaseEvent(self, e) -> None:
+        if self.state == "run" and not e.isAutoRepeat():
+            self.drill.now = self.now
+            self.drill.key_up(e.key())
+
+    def changeEvent(self, e) -> None:
+        if e.type() == QEvent.ActivationChange and not self.isActiveWindow() and self.state == "run" and self.plan and not self.plan.strict:
+            self.pause()
+        super().changeEvent(e)
+
+
+__all__ = ["Stage", "Practice", "Fixed", "Check"]

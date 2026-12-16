@@ -1,0 +1,132 @@
+"""Sound.  Everything except the spoken letters is synthesised.  Patterns are rendered into one
+clip rather than played click by click, so their timing doesn't depend on the app's."""
+from __future__ import annotations
+
+import array
+import math
+import shutil
+import subprocess
+import tempfile
+import wave
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QUrl
+
+RATE = 44100
+TAIL = .12        # Qt can hold back the last few ms of a clip until the next one starts: make them silence
+LETTER_DIR = Path(__file__).resolve().parent.parent / "sounds"
+
+
+def tone(f, dur, amp=.3, decay=0.0, partials=(1.0, .3, .12)):
+    n, out = int(dur * RATE), []
+    tot = sum(partials)
+    for i in range(n):
+        t = i / RATE
+        env = min(1, t / .008, (dur - t) / .02) * (math.exp(-t / decay) if decay else 1)
+        out.append(amp * env / tot * sum(a * math.sin(2 * math.pi * f * (k + 1) * t) for k, a in enumerate(partials)))
+    return out
+
+
+def _seq(notes, step, dur, amp, decay):
+    out = [0.0] * int((step * len(notes) + dur) * RATE)
+    for i, f in enumerate(notes):
+        for j, v in enumerate(tone(f, dur, amp, decay)):
+            out[int(i * step * RATE) + j] += v
+    return out
+
+
+CLICK = lambda: tone(1100, .05, .5, .012)        # noqa: E731
+FX = {"right": lambda: tone(880, .1, .13, .03), "wrong": lambda: tone(196, .16, .2, .06), "tap": CLICK,
+      "done": lambda: _seq([659, 988], .09, .5, .14, .14), "pr": lambda: _seq([659, 831, 988, 1319], .09, .7, .14, .18)}
+
+
+class Sound(QObject):
+    def __init__(self, store, parent=None):
+        super().__init__(parent)
+        self.store = store
+        self.dir = Path(tempfile.mkdtemp(prefix="saltus-"))
+        self._fx: dict = {}
+        self._n = 0
+        self.refresh()
+        try:
+            from PySide6.QtMultimedia import QSoundEffect
+            self._cls = QSoundEffect
+        except ImportError:
+            self._cls = None
+        self._cli = shutil.which("pw-play") or shutil.which("paplay")
+
+    def refresh(self) -> None:
+        self.on = bool(self.store.get("sound", True))
+        self.feedback = bool(self.store.get("sound_feedback", True))
+        self.volume = self.store.get("volume", 70) / 100
+
+    def close(self) -> None:
+        for e in self._fx.values():
+            e.stop()
+        self._fx.clear()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _write(self, name, samples) -> Path:
+        p = self.dir / f"{name}.wav"
+        with wave.open(str(p), "wb") as w:
+            w.setparams((1, 2, RATE, 0, "NONE", ""))
+            w.writeframes(array.array("h", (int(max(-1, min(1, s)) * 32000) for s in samples)).tobytes())
+            w.writeframes(bytes(2 * int(RATE * TAIL)))
+        return p
+
+    def _start(self, key, path) -> None:
+        if not self.on or self.volume <= 0:
+            return
+        if self._cls is None:
+            if self._cli:
+                subprocess.Popen([self._cli, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        e = self._fx.get(key)
+        if e is None:
+            e = self._cls(self)
+            e.setSource(QUrl.fromLocalFile(str(path)))
+            self._fx[key] = e
+        e.setVolume(self.volume)
+        e.play()
+
+    def preload(self) -> None:
+        """Load the clips that must start instantly."""
+        if self._cls is None:
+            return
+        for k, p in [(f"L{p.stem}", p) for p in LETTER_DIR.glob("*.wav")] + [(n, self._path(n)) for n in FX]:
+            if k not in self._fx:
+                e = self._cls(self)
+                e.setSource(QUrl.fromLocalFile(str(p)))
+                self._fx[k] = e
+
+    def _path(self, name) -> Path:
+        p = self.dir / f"{name}.wav"
+        return p if p.exists() else self._write(name, FX[name]())
+
+    def play(self, name: str) -> None:
+        if self.feedback or name == "tap":
+            self._start(name, self._path(name))
+
+    def letter(self, ch: str) -> None:
+        self._start("L" + ch, LETTER_DIR / f"{ch}.wav")
+
+    def _once(self, samples) -> None:
+        self._n = (self._n + 1) % 6                      # a small ring of one-off clips
+        key = f"once{self._n}"
+        old = self._fx.pop(key, None)
+        if old is not None:
+            old.stop()
+            old.deleteLater()
+        (self.dir / f"{key}.wav").unlink(missing_ok=True)
+        self._start(key, self._write(key, samples))
+
+    def tone(self, f: float, dur: float) -> None:
+        self._once(tone(f, dur, .35))
+
+    def clicks(self, times) -> None:
+        c = CLICK()
+        out = [0.0] * int((max(times) + .2) * RATE)
+        for t in times:
+            for j, v in enumerate(c):
+                out[int(t * RATE) + j] += v
+        self._once(out)

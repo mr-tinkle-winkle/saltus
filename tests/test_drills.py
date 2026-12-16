@@ -1,0 +1,227 @@
+"""Plays every drill on a fake clock: someone perfect, someone hopeless, someone who walks away."""
+import random
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication
+
+from saltus.drills import CHECK, DRILLS, TRAINING
+from saltus.drills.base import SHAPES, Ctx
+from saltus.drills.repro import Reproduce
+from saltus.drills.spatial import fold_puzzle, make_shape, mirror, same_shape
+from saltus.drills.check import NEW_RULES, matrix_puzzle
+from saltus.store import Store
+
+K = Qt
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def play(d, good, seconds, hz=120.0, rng=None):
+    """Drive a drill the way the stage does.  good: True / False / None (never answers)."""
+    rng = rng or random.Random(0)
+    im = QImage(600, 400, QImage.Format_ARGB32)
+    t = 100.0
+    d.begin(t)
+    acted = None
+    frames = 0
+    while not d.done and t < 100 + seconds * 4 + 400:
+        t += 1 / hz
+        frames += 1
+        d.tick(t)
+        if d.done:
+            break
+        if frames % 25 == 0 or d.phase in ("flash", "mask") or not d.shown:
+            p = QPainter(im)
+            p.fillRect(im.rect(), 0)
+            d.paint(p, 600, 400)
+            p.end()
+            d.swapped(t)
+        if d.reading:
+            d.press(K.Key_Space)
+        mark = (d.n, d.phase, d.pt, getattr(d, "i", 0), len(getattr(d, "given", ())), len(getattr(d, "chosen", ())), len(getattr(d, "typed", ())), len(getattr(d, "taps", ())))
+        if good is not None and d.since > .3 and mark != acted and d.phase != "feedback" and not (d.phase == "rules" and d.since < .7):
+            acted = mark
+            act(d, good, t, rng)
+    return d.result()
+
+
+def act(d, good, t, rng):
+    ph = d.phase
+    def opt(right, n):
+        d.press(K.Key_1 + (right if good else (right + 1) % n))
+    def lr(right):
+        d.press(K.Key_Right if right == good else K.Key_Left)
+    if d.id == "ufov":
+        if ph == "arrow": lr(d.right)
+        elif ph == "where":
+            q = d.at(d.spoke if good else (d.spoke + 4) % 8, 1)
+            d.mouse_press(q.x(), q.y())
+    elif d.id == "mot" and ph == "pick":
+        i = next(i for i in (range(d.total) if good else range(d.total - 1, -1, -1)) if i not in d.chosen)
+        q = d.xy(d.pos[i])[0]
+        d.mouse_press(q.x(), q.y())
+    elif d.id == "nback" and ph == "stim":
+        for s, k in ((0, K.Key_A), (1, K.Key_L)):
+            if d.is_match(s) == good: d.press(k)
+    elif d.id == "span":
+        if ph == "test": lr(d.tests[d.i][1])
+        elif ph == "recall":
+            for c in (d.word if good else d.word[::-1]): d.press(0, c)
+    elif d.id == "switch" and ph == "ask": lr(d.card[d.rule])
+    elif d.id == "stop" and ph == "arrow":
+        if not d.stop or not good: lr(d.right)
+    elif d.id == "stroop" and ph == "ask":
+        i = d.word if d.boxed else d.ink
+        d.press(0, "dfjk"[i if good else (i + 1) % 4])
+    elif d.id == "relational" and ph == "ask": opt(d.opts.texts.index(d.ans), 3)
+    elif d.id in ("logic", "flaws", "assume") and ph == "ask": opt(d.item.answer, len(d.item.options))
+    elif d.id == "dropped" and ph == "ask": opt(d.d["missed"], len(d.opts.texts))
+    elif d.id == "rotation" and ph == "ask": lr(d.mirrored)
+    elif d.id in ("folding", "t-matrix") and ph == "ask": opt(d.right, 5)
+    elif d.id == "interval":
+        if ph == "ready": d.press(K.Key_Space); d._until = t + d.want * (1 if good else 2)
+        elif ph == "hold":
+            pass
+    elif d.id == "pitch" and ph == "find":
+        b = d._bar()
+        d.mouse_press(b.center().x() + (d.off + (0 if good else 700 if d.off < 0 else -700)) / 1500 * b.width(), b.center().y())
+        d.press(K.Key_Return)
+    elif d.id == "colour" and ph == "find":
+        m = d._map()
+        x, y = d.cols[d.t_i]
+        if not good: x, y = (x + .5) % 1, 1 - y
+        d.mouse_press(m.x() + x * m.width(), m.y() + y * m.height())
+        d.press(K.Key_Return)
+    elif d.id == "t-update" and ph == "ask":
+        j = SHAPES.index(d.last[d.ask_order[len(d.given)]])
+        d.press(K.Key_1 + (j if good else (j + 1) % 6))
+    elif d.id == "t-search" and ph == "ask":
+        q = d.at(d.items[0 if good else 1])
+        d.mouse_press(q.x(), q.y())
+    elif d.id == "t-rules":
+        if ph == "rules": d.press(K.Key_Space)
+        elif ph == "ask": lr(d.rule[3](d.num, d.let))
+
+
+def make(cls, tmp_path=None, **k):
+    k.setdefault("seconds", 22)
+    k.setdefault("hz", 120.0)
+    return cls(Ctx(store=Store(tmp_path / "s.db") if tmp_path else None, **k))
+
+
+NOT_TIMED = [c for c in TRAINING + CHECK if c.id not in ("interval", "rhythm")]
+
+
+@pytest.mark.parametrize("cls", NOT_TIMED, ids=lambda c: c.id)
+def test_perfect_and_hopeless(app, tmp_path, cls):
+    for lv in (8, 45):
+        g = play(make(cls, tmp_path, level=lv), True, 22)
+        assert g["trials"] >= 1 and (g["correct"] == g["trials"] or cls.id in ("stop", "t-rules", "switch", "stroop")), (cls.id, lv, g)
+        b = play(make(cls, level=lv), False, 22)
+        assert b["correct"] < max(1, b["trials"]) * .5 or cls.id == "stop", (cls.id, lv, b)
+        if not cls.tested and g["level"] is not None and b["level"] is not None and cls.id != "stop":
+            assert g["level"] >= b["level"]
+
+
+@pytest.mark.parametrize("cls", TRAINING + CHECK, ids=lambda c: c.id)
+def test_walking_away_never_hangs_or_crashes(app, cls):
+    d = make(cls, level=30, seconds=15)
+    play(d, None, 15)
+
+
+@pytest.mark.parametrize("cls", TRAINING, ids=lambda c: c.id)
+def test_every_level_draws(app, cls):
+    for lv in (0, 60, 300):
+        play(make(cls, level=lv, seconds=3, adaptive=False), None, 3)
+        assert isinstance(cls.fmt(cls.value(lv)), str)
+
+
+def test_flash_length_is_exact(app):
+    for hz, level, want in ((500, 60, 23), (500, 100, 3), (60, 100, 16.7), (240, 40, 64)):
+        d = make(DRILLS["ufov"], level=level, hz=float(hz), adaptive=False, seconds=12)
+        play(d, True, 12, hz=hz)
+        assert d.actual and all(abs(x - want) <= 1000 / hz * .51 + 1.2 for x in d.actual), (hz, want, d.actual)
+
+
+def test_interval_and_rhythm(app):
+    for good in (True, False):
+        d = make(DRILLS["interval"], level=20, seconds=20)
+        t = 0.0
+        d.begin(t)
+        down = None
+        im = QImage(400, 300, QImage.Format_ARGB32)
+        while not d.done and t < 200:
+            t += .005
+            d.tick(t); p = QPainter(im); d.paint(p, 400, 300); p.end(); d.swapped(t)
+            if d.phase == "ready" and down is None: d.press(K.Key_Space); down = t
+            elif down is not None and t - down >= d.want * (1 if good else 1.8): d.key_up(K.Key_Space); down = None
+        assert (d.correct == d.n) == good
+        d = make(DRILLS["rhythm"], level=20, seconds=20)
+        t = 0.0
+        d.begin(t)
+        start, i = None, 0
+        while not d.done and t < 300:
+            t += .002
+            d.tick(t); d.paint_ok = True; d._painted = True; d.swapped(t)
+            if d.phase == "tap":
+                start = t if start is None else start
+                if i < len(d.times) and t - start >= d.times[i] * (1 if good else 1.9): i += 1; d.press(K.Key_Space)
+            else: start, i = None, 0
+        assert d.n and (d.correct == d.n) == good
+
+
+def test_shapes_really_differ_from_their_mirror():
+    r = random.Random(0)
+    for n in (6, 9, 13):
+        s = make_shape(r, n)
+        assert len(set(s)) == n and not same_shape(s, mirror(s)) and same_shape(s, [(y, -x, z) for x, y, z in s])
+
+
+def test_puzzles_have_one_answer():
+    r = random.Random(0)
+    for i in range(150):
+        *_x, opts, right = fold_puzzle(r, 1 + i % 4, 1 + i % 2)
+        assert len(set(opts)) == 5
+        g, o, right = matrix_puzzle(r, 1 + i % 4)
+        assert all(a != b for j, a in enumerate(o) for b in o[:j]) and o[right] == g[2][2]
+
+
+def test_new_rules_split_evenly_enough():
+    for _, a, b, f in NEW_RULES:
+        hits = [f(n, l) for n in (1, 2, 3, 4, 6, 7, 8, 9) for l in "ABDEGKPRSTUZ"]
+        assert .2 < sum(hits) / len(hits) < .8, (a, b)
+
+
+def test_relational_answers_by_brute_force():
+    """Check the solver against trying every possible order."""
+    import itertools
+    import re
+    from saltus.drills.reason import ORDERED, relational
+    r = random.Random(5)
+    done = 0
+    while done < 150:
+        facts, q, ans, fam = relational(r, 3, .25, True)
+        if fam not in ORDERED:
+            continue
+        done += 1
+        names = sorted(set(re.findall(r"\b[A-Z]{3}\b", " ".join(facts))))
+        w = ORDERED[fam]
+        def rel(s):
+            for pat, f in zip(w[:3], (lambda a, b: a > b, lambda a, b: a < b, lambda a, b: a == b)):
+                m = re.fullmatch(pat.replace("{a}", "(?P<a>[A-Z]{3})").replace("{b}", "(?P<b>[A-Z]{3})"), s)
+                if m: return m["a"], m["b"], f
+        rels = [rel(f) for f in facts]
+        m = re.search(r"([A-Z]{3}).*?([A-Z]{3})", q)
+        up = re.fullmatch(w[3].replace("?", "\\?").replace("{a}", "[A-Z]{3}").replace("{b}", "[A-Z]{3}"), q)
+        seen = set()
+        for vals in itertools.product(range(4), repeat=len(names)):
+            e = dict(zip(names, vals))
+            if all(f(e[a], e[b]) for a, b, f in rels):
+                x, y = e[m[1]], e[m[2]]
+                seen.add(x > y if up else x < y)
+        assert {True: "Yes", False: "No"}.get(seen.copy().pop()) == ans if len(seen) == 1 else ans == "Can't tell", (facts, q, ans)

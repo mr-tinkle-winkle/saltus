@@ -1,0 +1,626 @@
+from __future__ import annotations
+
+import datetime as dt
+import statistics
+import time
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QVBoxLayout, QWidget
+
+from .. import challenges as ch
+from .. import qt_ui_kit as kit
+from .. import training as tr
+from ..drills import CHECK, DRILLS, GROUPS, TRAINING
+from ..drills.base import Drill
+from .chart import Chart, Spark
+from .parts import Button, Card, Page, Table, clear, grid, row, text
+from .stage import Check, Fixed, Practice, usable
+
+
+def ago(ts) -> str:
+    d = (dt.date.today() - dt.date.fromtimestamp(ts)).days
+    return "today" if d <= 0 else "yesterday" if d == 1 else f"{d} days ago" if d < 60 else f"{d // 30} months ago"
+
+
+class Choice(QWidget):
+    """A strip of touching segment buttons; one is always on."""
+    changed = Signal(int)
+
+    def __init__(self, names, on=0, width=None):
+        super().__init__()
+        l = QHBoxLayout(self)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(0)
+        self.group = QButtonGroup(self)
+        for i, n in enumerate(names):
+            pos = "full" if len(names) == 1 else "left" if i == 0 else "right" if i == len(names) - 1 else "middle"
+            b = kit.SegmentButton(None, pos, n)
+            b.setFixedHeight(34)
+            if width:
+                b.setFixedWidth(width)
+            self.group.addButton(b, i)
+            l.addWidget(b)
+        l.addStretch(1)
+        self.group.button(on).setChecked(True)
+        self.group.idClicked.connect(self.changed)
+
+    @property
+    def index(self):
+        return self.group.checkedId()
+
+
+class TrainPage(Page):
+    def __init__(self, win):
+        super().__init__("Train")
+        self.win = win
+        self.box = QVBoxLayout()
+        self.box.setSpacing(14)
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+        self.next = None
+
+    def reroll(self):
+        s = self.win.store
+        last = self.next[0] if self.next else None
+        self.next = tr.pick(tr.drill_stats(s, usable(s)), last)
+
+    def refresh(self):
+        s, win = self.win.store, self.win
+        self.reroll()
+        clear(self.box)
+        d, why = self.next
+        go = Card(margins=26, spacing=10)
+        big = Button("Go", lambda: win.run(lambda: Practice(s, 0, first=self.next)), px=44, strong=True, height=120)
+        big.setObjectName("go")
+        go.add(big)
+        line = QHBoxLayout()
+        line.addWidget(text(f"Next: {DRILLS[d].name}, {why}. About 90 seconds.", 15, wrap=False))
+        line.addStretch(1)
+        line.addWidget(Button("Something else", self.refresh, 13, height=32))
+        go.lay.addLayout(line)
+        self.box.addWidget(go)
+
+        two = QHBoxLayout()
+        two.setSpacing(14)
+        a = Card(spacing=10).add(text("Session", 19, True), text("One drill after another, chosen the same way Go chooses.", 13, faded=True))
+        a.lay.addStretch(1)
+        a.lay.addLayout(row(Button("5 min", lambda: win.run(lambda: Practice(s, 300))), Button("15 min", lambda: win.run(lambda: Practice(s, 900))),
+                            Button("Open-ended", lambda: win.run(lambda: Practice(s, None))), None))
+        b = Card(spacing=10).add(text("Adaptive gauntlet", 19, True),
+                                 text("Switches drill without warning every 30 to 90 seconds, so you never settle in. Each drill keeps its own difficulty.", 13, faded=True))
+        b.lay.addStretch(1)
+        b.lay.addLayout(row(Button("5 min", lambda: win.run(lambda: Practice(s, 300, mixed=True))), Button("15 min", lambda: win.run(lambda: Practice(s, 900, mixed=True))),
+                            Button("Open-ended", lambda: win.run(lambda: Practice(s, None, mixed=True))), None))
+        two.addWidget(a, 1)
+        two.addWidget(b, 1)
+        self.box.addLayout(two)
+
+        today = ch.daily()
+        key = dt.date.today().isoformat()
+        tries = s.runs(modes=("daily",), key=key)
+        c = Card(spacing=8)
+        names = ", ".join(DRILLS[x[0]].name for x in today.legs)
+        c.lay.addLayout(row(text("Daily", 19, True, wrap=False), None, text(f"Today: {tries[0]['score']:.0f}" if tries else "Not played today", 15, True, wrap=False)))
+        c.add(text(f"{names}. Everyone gets exactly the same questions, and only the first try counts.", 13, faded=True))
+        c.lay.addLayout(row(Button("Play again for practice" if tries else "Play", lambda: win.run(lambda: Fixed(s, ch.daily(), "daily", dt.date.today().isoformat()))), None))
+        self.box.addWidget(c)
+
+        st = tr.drill_stats(s, [x.id for x in TRAINING])
+        weak = sorted(((v["struggle"], k) for k, v in st.items() if (v["struggle"] or 0) > .3), reverse=True)[:3]
+        day0 = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
+        mins = sum(r["seconds"] or 0 for r in s.runs(since=day0)) / 60
+        bits = [f"{mins:.0f} minutes today." if mins >= 1 else "Nothing yet today."]
+        if weak:
+            bits.append("Below your usual lately: " + ", ".join(DRILLS[k].name for _, k in weak) + ".")
+        self.box.addWidget(text("  ".join(bits), 14, faded=True))
+
+
+class DrillsPage(Page):
+    def __init__(self, win):
+        super().__init__("Drills", "Each one adjusts until you get about 80% right. Runs last about 90 seconds.")
+        self.win = win
+        self.box = QVBoxLayout()
+        self.box.setSpacing(10)
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+
+    def refresh(self):
+        s = self.win.store
+        clear(self.box)
+        stats = tr.drill_stats(s, [d.id for d in TRAINING])
+        for g in GROUPS:
+            self.box.addSpacing(6)
+            self.box.addWidget(text(g, 17, True))
+            gr = grid()
+            for i in range(3):
+                gr.setColumnStretch(i, 1)
+            for i, d in enumerate(x for x in TRAINING if x.group == g):
+                runs = [r for r in s.runs(d.id, ("practice",), device=s.device) if r["level"] is not None]
+                c = Card(True, spacing=4)
+                c.setObjectName("drill-" + d.id)
+                c.setFixedHeight(142)
+                c.lay.addLayout(row(text(d.name, 16, True, wrap=False), None, text(d.fmt(runs[-1]["value"]) if runs else "new", 14, True, wrap=False)))
+                c.add(text(d.blurb, 13, faded=True))
+                c.lay.addStretch(1)
+                c.add(Spark([r["level"] for r in runs]))
+                v = stats[d.id]
+                c.add(text("Not tried yet" if not v["last_ts"] else f"{v['n']} run{'s' * (v['n'] != 1)}, last {ago(v['last_ts'])}", 12, faded=True))
+                c.clicked.connect(lambda i=d.id: self.win.run(lambda: Practice(s, 90, only=i)))
+                gr.addWidget(c, i // 3, i % 3)
+            self.box.addLayout(gr)
+
+
+class ChallengesPage(Page):
+    def __init__(self, win):
+        super().__init__("Challenges", "These never change, so every score can be compared with any other. PRs are kept for each device.")
+        self.win = win
+        self.box = QVBoxLayout()
+        self.box.setSpacing(10)
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+
+    def refresh(self):
+        s = self.win.store
+        clear(self.box)
+        c = ch.GAUNTLET
+        best = s.best(c.id)
+        g = Card(margins=20, spacing=8)
+        g.lay.addLayout(row(text(c.name, 21, True, wrap=False), None, text(f"★ {c.fmt(best['score'])}" if best else "No PR yet", 19, True, wrap=False)))
+        g.add(text("Five minutes: " + ", ".join(DRILLS[l[0]].name for l in c.legs) + ".", 13, faded=True))
+        g.lay.addLayout(row(Button("Start", lambda: self.win.run(lambda: Fixed(s, c)), strong=True), None))
+        self.box.addWidget(g)
+        for gr_name in GROUPS:
+            self.box.addSpacing(6)
+            self.box.addWidget(text(gr_name, 17, True))
+            for d in [x for x in TRAINING if x.group == gr_name]:
+                cs = [x for x in ch.CHALLENGES if x.kind != "gauntlet" and x.legs[0][0] == d.id]
+                line = Card(margins=12, spacing=0)
+                h = QHBoxLayout()
+                h.setSpacing(10)
+                nm = text(d.name, 15, True, wrap=False)
+                nm.setMinimumWidth(190)
+                h.addWidget(nm)
+                h.addStretch(1)
+                for x in cs:
+                    b = s.best(x.id, x.lower_better)
+                    btn = Button(f"{x.name}   ★ {x.fmt(b['score'])}" if b else x.name, lambda x=x: self.win.run(lambda: Fixed(s, x)), 13, height=34)
+                    btn.setToolTip(x.blurb)
+                    h.addWidget(btn)
+                line.lay.addLayout(h)
+                self.box.addWidget(line)
+
+
+RANGES = (("30 days", 30), ("90 days", 90), ("1 year", 365), ("All", None))
+
+
+class ProgressPage(Page):
+    def __init__(self, win):
+        super().__init__("Progress")
+        self.win = win
+        s = win.store
+        self.what = kit.CustomComboBox()
+        self.what.addItem(ch.GAUNTLET.name, ("challenge", ch.GAUNTLET.id))
+        self.what.addItem("Daily", ("daily", ""))
+        for d in TRAINING:
+            self.what.addItem(d.name, ("drill", d.id))
+            for c in ch.CHALLENGES:
+                if c.kind != "gauntlet" and c.legs[0][0] == d.id:
+                    self.what.addItem(f"{d.name}: {c.name}", ("challenge", c.id))
+        self.what.setMinimumWidth(270)
+        self.device, self.friend = kit.CustomComboBox(), kit.CustomComboBox()
+        self.device.setMinimumWidth(170)
+        self.friend.setMinimumWidth(180)
+        self.range = Choice([r[0] for r in RANGES], 1, 74)
+        self.lay.addLayout(row(self.what, self.device, self.friend, None, self.range))
+        self.tiles = QHBoxLayout()
+        self.tiles.setSpacing(12)
+        self.lay.addLayout(self.tiles)
+        holder = Card(margins=14)
+        self.chart = Chart()
+        self.chart.setMinimumHeight(380)
+        holder.add(self.chart)
+        self.lay.addWidget(holder, 1)
+        self.note = text("", 13, faded=True)
+        self.lay.addWidget(self.note)
+        self.as_table = kit.CustomCheckBox("Show as a table")
+        self.lay.addWidget(self.as_table)
+        self.table_box = QVBoxLayout()
+        self.lay.addLayout(self.table_box)
+        latest = [r["drill"] for r in s.runs(modes=tr.TRAIN_MODES)][-1:]
+        self.show_drill("drill", s.get("progress_drill") or (latest[0] if latest else TRAINING[0].id))
+        for c in (self.what, self.device, self.friend):
+            c.currentIndexChanged.connect(lambda *_: self.redraw())
+        self.range.changed.connect(lambda *_: self.redraw())
+        self.as_table.toggled.connect(lambda *_: self.redraw())
+
+    def show_drill(self, kind, key):
+        for i in range(self.what.count()):
+            if tuple(self.what.itemData(i)) == (kind, key):
+                self.what.setCurrentIndex(i)
+
+    def refresh(self):
+        s = self.win.store
+        dev, fr = self.device.currentText(), self.friend.currentText()
+        for c in (self.device, self.friend):
+            c.blockSignals(True)
+            c.clear()
+        self.device.addItems(s.devices() + (["All devices"] if len(s.devices()) > 1 else []))
+        self.device.setCurrentIndex(max(0, self.device.findText(dev or s.device)))
+        people = [n for n in self.win.friends.people() if n != (self.win.friends.name or "You")]
+        self.friend.addItem("Compare with…" if people else "No friends yet")
+        self.friend.addItems(people)
+        self.friend.setCurrentIndex(max(0, self.friend.findText(fr)))
+        self.friend.setEnabled(bool(people))
+        for c in (self.device, self.friend):
+            c.blockSignals(False)
+        self.redraw()
+
+    def redraw(self):
+        s = self.win.store
+        kind, key = self.what.currentData()
+        days = RANGES[self.range.index][1]
+        since = time.time() - days * 86400 if days else 0
+        dev = None if self.device.currentText() == "All devices" else self.device.currentText()
+        who = self.friend.currentText() if self.friend.currentIndex() > 0 else None
+        theirs = self.win.friends.people().get(who, []) if who else []
+        lower, fmt, extra = False, lambda v: f"{v:.0f}", ""
+        if kind == "drill":
+            d = DRILLS[key]
+            s.set("progress_drill", key)
+            lower, fmt = d.lower_better, d.fmt
+            pick = lambda rs, m: [(r["ts"], r["value"], {"note": f"{r['correct']} of {r['trials']} right" if not d.blocks else ""})        # noqa: E731
+                                  for r in rs if r["drill"] == key and r["mode"] == m and r["value"] is not None and r["ts"] >= since]
+            mine = s.runs(key, device=dev)
+            series = [{"name": "Practice", "points": pick(mine, "practice")}, {"name": "Adaptive gauntlet", "points": pick(mine, "gauntlet")}]
+            if who:
+                series.append({"name": who, "points": sorted(pick(theirs, "practice"), key=lambda p: p[0])})
+            main = series[0]["points"]
+            if key in ("logic", "flaws", "assume"):
+                gap = s.phrasing_gap(key)
+                (a, n), (b, m) = gap["new"], gap["familiar"]
+                if n >= 15 and m >= 15:
+                    diff = 100 * (b / m - a / n)
+                    extra = f"First time seeing a line: {a / n:.0%} right. Lines you've met before: {b / m:.0%}. " + (
+                        "That gap suggests you're recognizing wordings, not just the logic." if diff > 10 else "Those match, so you're following the logic rather than the wording.")
+                else:
+                    extra = "Once you've seen enough questions, this shows whether you're learning the logic or just the wordings."
+        else:
+            mode = "daily" if kind == "daily" else "challenge"
+            c = ch.BY_ID.get(key)
+            if c:
+                lower, fmt = c.lower_better, c.fmt
+
+            def pts(rs):
+                out, best, firsts = [], None, set()
+                for r in sorted(rs, key=lambda r: r["ts"]):
+                    if r["mode"] != mode or (c and r["key"] != key) or r["score"] is None:
+                        continue
+                    if mode == "daily":
+                        if r["key"] in firsts:
+                            continue
+                        firsts.add(r["key"])
+                    star = mode == "challenge" and (best is None or (r["score"] < best if lower else r["score"] > best))
+                    best = r["score"] if star or best is None else best
+                    if r["ts"] >= since:
+                        out.append((r["ts"], r["score"], {"star": star, "note": r["device"] if dev is None else ""}))
+                return out
+            main = pts(s.runs(device=dev))
+            series = [{"name": s.get("player_name") or "You", "points": main}] + ([{"name": who, "points": pts(theirs)}] if who else [])
+        self.chart.set_data(series, fmt, lower, "Nothing in this range yet. Play it once and it shows up here.")
+        self.note.setText(extra)
+        self.note.setVisible(bool(extra))
+        clear(self.tiles)
+        if main:
+            vs = [v for _, v, _ in main]
+            best = min(vs) if lower else max(vs)
+            facts = [("Best", fmt(best)), ("Last 5 runs" if len(vs) >= 5 else "Average", fmt(statistics.fmean(vs[-5:]))), ("Runs", str(len(vs)))]
+            if len(vs) >= 10:
+                a, b = statistics.fmean(vs[:5]), statistics.fmean(vs[-5:])
+                facts.append(("First 5 to last 5", f"{fmt(a)} → {fmt(b)}"))
+            for k, v in facts:
+                self.tiles.addWidget(Card(margins=12, spacing=2).add(text(k, 12, faded=True, wrap=False), text(v, 20, True, wrap=False)), 1)
+        clear(self.table_box)
+        if self.as_table.isChecked():
+            rows = sorted(((t, sr["name"], fmt(v), "PR" if m.get("star") else m.get("note", "")) for sr in series for t, v, m in sr["points"]), reverse=True)[:200]
+            self.table_box.addWidget(Table(("When", "Line", "Result", ""), [(f"{dt.datetime.fromtimestamp(t):%Y-%m-%d %H:%M}", a, b, c_) for t, a, b, c_ in rows], (2, 2, 2, 3)))
+
+
+class CheckPage(Page):
+    GAP = 28
+
+    def __init__(self, win):
+        super().__init__("Transfer check", "Getting better at a drill can just mean you've learned that drill. These four tasks need the same skills but can't be practiced, "
+                                           "so if they rise too, the skill may be carrying over.")
+        self.win = win
+        self.box = QVBoxLayout()
+        self.box.setSpacing(12)
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+
+    def checks(self) -> list[dict]:
+        out: dict = {}
+        for r in self.win.store.runs(modes=("check",), device=self.win.store.device):
+            out.setdefault(r["key"], {"ts": r["ts"]})[r["drill"]] = r["score"]
+        return sorted((c for c in out.values() if len(c) == 5), key=lambda c: c["ts"])
+
+    @staticmethod
+    def baseline(cs) -> int:
+        """How many of the first checks were taken close together, before training: the last of them is the baseline."""
+        n = min(1, len(cs))
+        while n < min(3, len(cs)) and cs[n]["ts"] - cs[n - 1]["ts"] < 10 * 86400:
+            n += 1
+        return n
+
+    def status(self):
+        """(can start, sentence)"""
+        cs = self.checks()
+        n = self.baseline(cs)
+        if n == len(cs) and n < 3 and (not n or time.time() - cs[-1]["ts"] < 10 * 86400):
+            return True, ["Take this two or three times before you train much. Scores jump early just from learning the format, so your last one becomes the baseline.",
+                          "One done. Take it again, today or tomorrow. The last one before you start training counts as your baseline.",
+                          "Two done. One more is optional; after that it's once a month."][n]
+        due = cs[-1]["ts"] + self.GAP * 86400
+        if time.time() >= due:
+            return True, "Your monthly check is ready."
+        return False, f"Next one on {dt.date.fromtimestamp(due):%B} {dt.date.fromtimestamp(due).day}. Spacing them out keeps you from getting better at the check itself."
+
+    def refresh(self):
+        s = self.win.store
+        clear(self.box)
+        ok, line = self.status()
+        cs = self.checks()
+        c = Card(margins=20, spacing=10).add(text(line, 15))
+        b = Button("Start, about 10 minutes", lambda: self.win.run(lambda: Check(s, int(time.time()))), strong=ok)
+        b.setEnabled(ok)
+        c.lay.addLayout(row(b, None))
+        self.box.addWidget(c)
+        n = self.baseline(cs)
+        base = cs[n - 1] if cs else None
+        for d in CHECK:
+            card = Card(spacing=6)
+            now = cs[-1][d.id] if cs else None
+            right = "" if now is None else f"{now:.0f}" if len(cs) == n else f"{base[d.id]:.0f} → {now:.0f}"
+            card.lay.addLayout(row(text(d.name, 16, True, wrap=False), None, text(right, 18, True, wrap=False)))
+            card.add(text(self.verdict(d, cs, base), 13, faded=True))
+            self.box.addWidget(card)
+        if len(cs) > 1:
+            self.box.addWidget(Table(["Check"] + [d.name for d in CHECK],
+                                     [[f"{dt.date.fromtimestamp(x['ts']):%b} {dt.date.fromtimestamp(x['ts']).day}"] + [f"{x[d.id]:.0f}" for d in CHECK] for x in cs],
+                                     [1] * 5))
+        self.box.addWidget(text("This is one person's data, and retaking any test helps a little, so treat it as a hint rather than proof. For a better test, leave some drills "
+                                "until a month after the others and see whether only the matching task moves.", 13, faded=True))
+
+    def verdict(self, d, cs, base) -> str:
+        if len(cs) == self.baseline(cs):
+            return d.blurb
+        gain = (cs[-1][d.id] - base[d.id]) / max(1, base[d.id])
+        s = self.win.store
+        moved = []
+        for p in d.pairs:
+            ls = [r["level"] for r in s.runs(p, ("practice",), device=s.device) if r["level"] is not None]
+            if len(ls) >= 10 and statistics.fmean(ls[-5:]) - statistics.fmean(ls[:5]) > 5:
+                moved.append(DRILLS[p].name)
+        up = gain > .2 and cs[-1][d.id] - base[d.id] >= 3      # less than that is ordinary day-to-day noise
+        if moved and up:
+            return f"{' and '.join(moved)} improved, and this rose {gain:.0%} too. The skill may be carrying over."
+        if moved:
+            return f"{' and '.join(moved)} improved, but this hasn't clearly moved ({gain:+.0%}). You may mostly be learning the drill."
+        return f"{gain:+.0%} since your baseline. The matching drills ({', '.join(DRILLS[p].name for p in d.pairs)}) haven't clearly improved yet."
+
+
+class FriendsPage(Page):
+    def __init__(self, win):
+        super().__init__("Friends")
+        self.win = win
+        self.banner = QVBoxLayout()
+        self.lay.addLayout(self.banner)
+        self.what = kit.CustomComboBox()
+        self.what.setMinimumWidth(320)
+        self.what.addItem("Daily, today", ("daily", 0))
+        self.what.addItem("Daily, yesterday", ("daily", 1))
+        for c in ch.CHALLENGES:
+            self.what.addItem(c.name if c.kind == "gauntlet" else f"{DRILLS[c.legs[0][0]].name}: {c.name}", ("challenge", c.id))
+        for d in TRAINING:
+            self.what.addItem(f"{d.name}: practice level", ("level", d.id))
+        self.what.currentIndexChanged.connect(lambda *_: self.redraw())
+        self.lay.addLayout(row(self.what, None, Button("Open the folder", self.open_folder, 13, height=34)))
+        self.box = QVBoxLayout()
+        self.lay.addLayout(self.box)
+        self.lay.addStretch(1)
+        self.foot = text("", 13, faded=True)
+        self.lay.addWidget(self.foot)
+
+    def open_folder(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        f = self.win.friends.folder
+        if f and f.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(f)))
+        else:
+            self.win.open_page("Settings")
+
+    def refresh(self):
+        self.win.friends.refresh()
+        self.redraw()
+
+    def redraw(self):
+        f = self.win.friends
+        clear(self.banner)
+        clear(self.box)
+        if not f.ready:
+            c = Card(margins=20, spacing=10).add(text("Compare scores with friends", 18, True), text(
+                "1. Make a folder and share it with your friends in Syncthing, set to send and receive.\n"
+                "2. In Settings, pick a name and choose that folder.\n"
+                "3. Your friends do the same. Everyone shows up here as their files arrive.", 14))
+            c.lay.addLayout(row(Button("Open Settings", lambda: self.win.open_page("Settings"), strong=True), None))
+            self.banner.addWidget(c)
+        for file in f.same_name():
+            d = f.files[file]
+            c = Card(spacing=10).add(text(f"“{d['device']}” is also using the name {d['name']}. Is that your other computer?", 15))
+            c.lay.addLayout(row(Button("Yes, combine them", lambda x=file: (f.link(x, True), self.redraw())),
+                                Button("No, someone else", lambda x=file: (f.link(x, False), self.redraw())), None))
+            self.banner.addWidget(c)
+        kind, key = self.what.currentData()
+        fmt, lower = (lambda v: f"{v:.0f}"), False
+        if kind == "daily":
+            rows = f.board("daily", (dt.date.today() - dt.timedelta(days=key)).isoformat())
+        elif kind == "challenge":
+            c = ch.BY_ID[key]
+            fmt, lower = c.fmt, c.lower_better
+            rows = f.board("challenge", key, lower_better=lower)
+        else:
+            d = DRILLS[key]
+            fmt = lambda lv: d.fmt(d.value(lv))             # noqa: E731
+            rows = f.board("level", drill=key)
+        me = f.name or "You"
+        if rows:
+            cells = [(str(i), r["name"], fmt(r["score"]), r["device"] + (f", {r['hz']:.0f} Hz" if r["hz"] else ""), ago(r["ts"])) for i, r in enumerate(rows, 1)]
+            self.box.addWidget(Table(("", "Name", "Score", "Device", "When"), cells, (0, 3, 2, 4, 2), next((i for i, r in enumerate(rows) if r["name"] == me), None)))
+        else:
+            self.box.addWidget(Card(margins=20).add(text("Nobody has a score here yet.", 15, faded=True)))
+        bits = [f"{d['name']} ({d['device']}): updated {ago(d['updated'])}" for d in f.files.values()]
+        if f.problems:
+            bits.append("Skipped: " + "; ".join(f.problems))
+        self.foot.setText("\n".join(bits))
+
+
+class SettingsPage(Page):
+    def __init__(self, win):
+        super().__init__("Settings")
+        self.win, s = win, win.store
+
+        def group(title):
+            c = Card(margins=18, spacing=10).add(text(title, 17, True))
+            self.lay.addWidget(c)
+            return c
+
+        def field(card, name, w, hint=""):
+            lb = text(name, 14, wrap=False)
+            lb.setFixedWidth(150)
+            card.lay.addLayout(row(lb, w) if hint == "wide" else row(lb, w, None))
+
+        def check(card, name, key, default, after=None):
+            b = kit.CustomCheckBox(name)
+            b.setChecked(bool(s.get(key, default)))
+            b.toggled.connect(lambda on: (s.set(key, bool(on)), after and after()))
+            card.add(b)
+            return b
+        g = group("Friends")
+        self.name = kit.CustomLineEdit(s.get("player_name", ""))
+        self.name.setMinimumWidth(260)
+        self.name.setMaxLength(30)
+        self.name.setPlaceholderText("What your friends see")
+        self.name.editingFinished.connect(self.save_names)
+        field(g, "Your name", self.name)
+        self.folder = text(s.get("friends_folder") or "Not chosen yet", 14, wrap=False)
+        g.lay.addLayout(row(*self._labelled("Shared folder"), self.folder, None, Button("Choose…", self.choose_folder, 13, height=34), Button("Stop sharing", self.stop, 13, height=34)))
+        g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included.", 13, faded=True))
+        g = group("This device")
+        self.device = kit.CustomLineEdit(s.device)
+        self.device.setMinimumWidth(260)
+        self.device.setMaxLength(30)
+        self.device.editingFinished.connect(self.save_names)
+        field(g, "Name", self.device)
+        self.hz = text("", 13, faded=True)
+        g.add(self.hz)
+        check(g, "Full screen while training", "fullscreen", True)
+        g = group("Sound")
+        check(g, "Sound", "sound", True, win.sound.refresh)
+        check(g, "Right and wrong sounds", "sound_feedback", True, win.sound.refresh)
+        self.vol = kit.VolumeBar()
+        self.vol.set_value(int(s.get("volume", 70)))
+        self.vol.value_changed.connect(lambda v: (s.set("volume", v), win.sound.refresh()))
+        self.vol.setFixedSize(320, 40)
+        g.lay.addLayout(row(self.vol, Button("Test", lambda: win.sound.letter("K"), 13, height=34), None))
+        g = group("Training")
+        check(g, "Explain mistakes", "explain", True)
+        g.add(text("Drills that Go, sessions and the gauntlet can pick:", 14))
+        off = set(s.get("drills_off", []))
+        gr = grid(8)
+        self.boxes = {}
+        for i, d in enumerate(TRAINING):
+            b = kit.CustomCheckBox(d.name)
+            b.setChecked(d.id not in off)
+            b.toggled.connect(self.save_drills)
+            self.boxes[d.id] = b
+            gr.addWidget(b, i // 3, i % 3)
+        g.lay.addLayout(gr)
+        g = group("Look")
+        self.look = Choice(["Dark", "Light"], 1 if s.get("theme") == "light" else 0, 90)
+        self.look.changed.connect(lambda i: win.set_theme("light" if i else "dark"))
+        g.lay.addLayout(row(self.look, None))
+        g = group("Your data")
+        g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
+        self.lay.addStretch(1)
+
+    @staticmethod
+    def _labelled(name):
+        lb = text(name, 14, wrap=False)
+        lb.setFixedWidth(150)
+        return (lb,)
+
+    def refresh(self):
+        hz = self.win.stage.screen_hz()
+        self.hz.setText(f"This screen: {hz:.0f} Hz, so one frame is {1000 / hz:.1f} ms. PRs are kept separately for each device name.")
+
+    def save_names(self):
+        s = self.win.store
+        s.set("player_name", self.name.text().strip())
+        s.rename_device(self.device.text())
+        self.device.setText(s.device)
+        self.win.share()
+
+    def save_drills(self, *_):
+        self.win.store.set("drills_off", [k for k, b in self.boxes.items() if not b.isChecked()])
+
+    def choose_folder(self):
+        f = kit.get_existing_directory(self, "Choose the shared folder", self.win.store.get("friends_folder") or "")
+        if f:
+            self.win.store.set("friends_folder", f)
+            self.folder.setText(f)
+            self.win.share()
+            if not self.name.text().strip():
+                self.name.setFocus()
+
+    def stop(self):
+        fr, s = self.win.friends, self.win.store
+        if not fr.folder or not kit.ask_confirm(self, "Stop sharing", "This deletes your file from the shared folder, and friends stop seeing your scores. "
+                                                                      "Your own history stays here.", "Stop sharing", danger=True):
+            return
+        last = s.get("friends_last_file")
+        if last:
+            from pathlib import Path
+            Path(last).unlink(missing_ok=True)
+        s.set("friends_last_file", None)
+        s.set("friends_folder", None)
+        self.folder.setText("Not chosen yet")
+        self.win.share()
+
+    def _say(self, title, fn):
+        try:
+            kit.show_message(self, title, fn())
+        except (OSError, ValueError) as e:
+            kit.show_message(self, title, f"That didn't work: {e}")
+
+    def export(self):
+        p = self._save_name("saltus-backup.json", "JSON (*.json)")
+        if p:
+            self._say("Export", lambda: f"Saved {self.win.store.export_json(p)} runs.")
+
+    def export_csv(self):
+        p = self._save_name("saltus.csv", "CSV (*.csv)")
+        if p:
+            self._say("Export", lambda: f"Saved {self.win.store.export_csv(p)} runs.")
+
+    def _save_name(self, name, kind):
+        r = kit.get_save_file_name(self, "Save as", name, kind)
+        return r[0] if isinstance(r, tuple) else r
+
+    def import_(self):
+        r = kit.get_open_file_name(self, "Import a backup", "", "JSON (*.json)")
+        p = r[0] if isinstance(r, tuple) else r
+        if p:
+            self._say("Import", lambda: f"Added {self.win.store.import_json(p)} runs that weren't here already.")
+
+
+__all__ = ["TrainPage", "DrillsPage", "ChallengesPage", "ProgressPage", "CheckPage", "FriendsPage", "SettingsPage", "Drill"]

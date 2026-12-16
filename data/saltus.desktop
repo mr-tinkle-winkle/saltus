@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Saltus
+GenericName=Brain Training
+Comment=Short, adaptive drills for vision, memory, control and reasoning
+Exec=saltus
+Icon=saltus
+Terminal=false
+Categories=Education;Game;LogicGame;
+Keywords=brain;training;n-back;memory;reaction;logic;debate;
+StartupWMClass=saltus

@@ -1,0 +1,92 @@
+# Saltus
+
+Short, adaptive brain training for NixOS. A *saltus* is a leap: how signals jump along a nerve, and
+what logicians call a gap in an argument.
+
+Press **Go** and you get one 90-second drill, chosen for you. Or run a session, a gauntlet, the
+daily, or chase a PR.
+
+![Train](docs/train.png)
+
+## Install (NixOS flake)
+
+```nix
+# inputs
+saltus = {
+    url = "github:mr-tinkle-winkle/saltus";
+    inputs.nixpkgs.follows = "nixpkgs-unstable";
+};
+
+# modules
+inputs.saltus.nixosModules.default
+{
+    services.saltus = {
+        enable = true;
+        user = "mrtw";
+    };
+}
+```
+
+Try it without installing: `nix run github:mr-tinkle-winkle/saltus`
+
+## Drills
+
+| Group | Drills |
+|---|---|
+| Vision | Field of view, object tracking |
+| Memory | Dual n-back, complex span |
+| Control | Rule switch, stop signal, color clash |
+| Reasoning | Relational reasoning, does it follow?, name the flaw, hidden assumption, dropped point |
+| Spatial | Mental rotation, paper folding |
+| Precision | Time sense, pitch memory, rhythm memory, color memory |
+
+Each one adjusts until you get about 80% right.
+
+## How it decides things
+
+- **Go** picks something you're struggling with half the time, something you haven't done lately 30%
+  of the time, and anything at all 20% of the time. Never the same drill twice in a row.
+- **Struggling** = (30-day average - last 3 runs) / your usual variation, from 5 runs up.
+- **Challenges** have fixed difficulty and PRs are kept per device, because a 500 Hz screen can flash
+  for 2 ms and a 60 Hz one can't. Every timed run records the refresh rate it really got.
+- **The transfer check** is four tasks you can't practice, taken monthly, to see whether you're
+  getting better at the skill or only at the drill. It's one person's data: a hint, not proof.
+
+## The reasoning drills
+
+Every wording shows up in sound *and* flawed arguments, so recognizing the phrase doesn't give away
+the answer. Each kind of flaw has at least 250 flawed and 200 sound wordings before the subject changes, and
+the logic forms have thousands. The app never shows you the same text twice. Whether a formal
+argument is valid is worked out by checking every possible case, not typed in by hand.
+
+Single lines do come back eventually, always least-used first. The Progress page compares your
+accuracy on new lines with ones you've met before, so you can see if you're learning the wording
+instead of the logic.
+
+![Name the flaw](docs/flaws.png)
+
+## Friends
+
+There's no server. Each person's app writes one file into a shared folder and Syncthing does the rest.
+
+1. Make a folder and share it with your friends in Syncthing, set to send and receive.
+2. In Settings, pick a name and choose that folder.
+
+Your file is `<name>.<device>.json`, so two of your own computers never fight over one file; friends see
+them combined under your name. **Everything you do in Saltus is visible to anyone in that folder,
+practice included.**
+
+## Your data
+
+`~/.local/share/saltus/saltus.db`. Back up, export to a spreadsheet or import from Settings.
+
+## Working on it
+
+```
+nix develop
+python -m saltus
+pytest                       # everything, a few minutes
+python tools/shots.py out/   # screenshots of every page and drill
+```
+
+`HANDOFF.md` explains how it's put together.

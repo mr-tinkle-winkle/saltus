@@ -1,0 +1,179 @@
+"""The window, driven with real events."""
+import datetime as dt
+import random
+import time
+
+import pytest
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QWidget
+
+from saltus import challenges as ch
+from saltus import qt_ui_kit as kit
+from saltus.drills import CHECK, TRAINING
+from saltus.gui.app import PAGES, Window
+from saltus.gui.stage import Check, Fixed, Practice
+from saltus.store import Store
+
+
+@pytest.fixture
+def win(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    kit.install(app)
+    s = Store(tmp_path / "s.db")
+    s.set("fullscreen", False)
+    s.set("sound", False)
+    w = Window(s)
+    w.show()
+    QTest.qWait(50)
+    yield w
+    w.close()
+
+
+class Clock:
+    """Runs fast, so a session takes a moment."""
+    def __init__(self, speed):
+        self.t0, self.speed = time.perf_counter(), speed
+
+    def __call__(self):
+        return (time.perf_counter() - self.t0) * self.speed
+
+
+def mash(w, until, limit=60):
+    """Press and click at random until the stage reaches a state."""
+    r, end = random.Random(0), time.time() + limit
+    st = w.stage
+    while st.state != until and time.time() < end:
+        if st.state == "card":
+            QTest.keyClick(st, Qt.Key_Space)
+        QTest.keyClick(st, r.choice((Qt.Key_Left, Qt.Key_Right, Qt.Key_1, Qt.Key_2, Qt.Key_Space, Qt.Key_Return, Qt.Key_D, Qt.Key_B, Qt.Key_X, Qt.Key_H)))
+        QTest.mouseClick(st.canvas, Qt.LeftButton, pos=QPoint(r.randrange(st.width()), r.randrange(st.height())))
+        QTest.qWait(1)
+    assert st.state == until, (st.state, st.leg and st.leg.drill, st.drill and st.drill.phase)
+
+
+def test_pages_open_empty_and_full(win):
+    for n, _ in PAGES:
+        win.open_page(n)
+        QTest.qWait(5)
+    for d in TRAINING:
+        for i in range(7):
+            win.store.add_run(drill=d.id, mode="practice", level=20 + i, value=d.value(20 + i), trials=20, correct=16, seconds=90, hz=60)
+    for c in ch.CHALLENGES:
+        win.store.add_run(drill="", mode="challenge", key=c.id, score=10, seconds=60, hz=60)
+    for n, _ in PAGES:
+        win.open_page(n)
+    win.open_page("Progress")
+    for i in range(win.page.what.count()):
+        win.page.what.setCurrentIndex(i)
+        win.page.grab()
+    win.page.as_table.click()
+    win.open_page("Friends")
+    for i in range(win.page.what.count()):
+        win.page.what.setCurrentIndex(i)
+    win.set_theme("light")
+    win.set_theme("dark")
+
+
+def test_go_with_real_clicks(win):
+    go = next(b for b in win.page.findChildren(QWidget, "go") if b.isVisible())
+    win.stage.clock = Clock(25)
+    QTest.mouseClick(go, Qt.LeftButton)
+    assert win.outer.currentWidget() is win.stage
+    picked = win.page.next[0]
+    mash(win, "summary")
+    rs = win.store.runs()
+    assert len(rs) == 1 and rs[0]["drill"] == picked and rs[0]["mode"] == "practice"
+    assert win.store.level(picked, -1) >= 0
+    QTest.qWait(40)
+    QTest.keyClick(win.stage, Qt.Key_Escape)
+    assert win.outer.currentWidget() is win.home
+
+
+def test_adaptive_gauntlet_switches_and_logs_separately(win):
+    win.stage.clock = Clock(40)
+    win.run(lambda: Practice(win.store, 300, mixed=True, rng=random.Random(3)))
+    mash(win, "summary", 90)
+    rs = win.store.runs()
+    assert len(rs) >= 4 and {r["mode"] for r in rs} == {"gauntlet"}
+    assert all(a["drill"] != b["drill"] for a, b in zip(rs, rs[1:]))
+
+
+def test_gauntlet_pr_and_daily(win):
+    win.stage.clock = Clock(40)
+    for _ in range(2):
+        win.run(lambda: Fixed(win.store, ch.GAUNTLET))
+        mash(win, "summary", 90)
+        win.stage.leave()
+    rs = win.store.runs(modes=("challenge",))
+    assert len(rs) == 2 and rs[0]["score"] is not None and win.store.best(ch.GAUNTLET.id)["score"] == max(r["score"] for r in rs)
+    key = dt.date.today().isoformat()
+    win.run(lambda: Fixed(win.store, ch.daily(), "daily", key))
+    mash(win, "summary", 90)
+    assert win.stage.result_text().startswith(f"Saltus daily {key}:")
+    assert win.store.runs(modes=("daily",))[0]["key"] == key
+    assert not win.store.db.execute("SELECT 1 FROM levels").fetchall()            # challenges never move your levels
+
+
+@pytest.mark.parametrize("c", [c for c in ch.CHALLENGES if c.kind != "gauntlet"], ids=lambda c: c.id)
+def test_every_challenge_finishes(win, c):
+    win.stage.clock = Clock(60)
+    win.run(lambda: Fixed(win.store, c))
+    mash(win, "summary", 60)
+    QTest.qWait(5)
+    win.stage.canvas.grab()
+
+
+def test_check_is_all_or_nothing(win):
+    win.stage.clock = Clock(60)
+    win.open_page("Check")
+    win.run(lambda: Check(win.store, 1))
+    QTest.qWait(30)
+    win.stage.leave()
+    assert win.store.runs() == []
+    win.run(lambda: Check(win.store, 1))
+    mash(win, "summary", 90)
+    assert {r["drill"] for r in win.store.runs(modes=("check",))} == {d.id for d in CHECK}
+    win.stage.leave()
+    assert len(win.page.checks()) == 1
+    assert win.page.status()[0]
+
+
+def test_pause_stops_the_clock_and_leaving_keeps_enough(win):
+    win.run(lambda: Practice(win.store, 90, only="switch"))
+    QTest.qWait(260)
+    QTest.keyClick(win.stage, Qt.Key_Space)
+    QTest.qWait(60)
+    d = win.stage.drill
+    QTest.keyClick(win.stage, Qt.Key_Escape)
+    assert win.stage.state == "paused"
+    before = d.elapsed
+    QTest.qWait(400)
+    QTest.keyClick(win.stage, Qt.Key_Space)
+    QTest.qWait(40)
+    assert win.stage.state == "run" and d.elapsed - before < .25
+    win.stage.leave()
+    assert win.store.runs() == []               # a second isn't a run
+
+
+def test_friend_appears_while_running(win, tmp_path):
+    from saltus.friends import Friends
+    share = tmp_path / "share"
+    win.store.set("player_name", "mrtw"); win.store.set("friends_folder", str(share))
+    win.share()
+    win.open_page("Friends")
+    s = Store(tmp_path / "apple.db")
+    s.set("player_name", "apple"); s.set("device_name", "box"); s.set("friends_folder", str(share))
+    s.add_run(drill="", mode="daily", key=dt.date.today().isoformat(), score=42, seconds=180, hz=144)
+    Friends(s).publish()
+    QTest.qWait(1400)
+    assert [r["name"] for r in win.friends.board("daily", dt.date.today().isoformat())] == ["apple"]
+
+
+def test_no_unscoped_stylesheets(win):
+    """An unscoped sheet bleeds into every custom-painted child on a real desktop (kit guide 7.1)."""
+    for n, _ in PAGES:
+        win.open_page(n)
+    for w in win.findChildren(QWidget):
+        ss = w.styleSheet().strip()
+        assert not ss or "{" in ss, (w, ss)
