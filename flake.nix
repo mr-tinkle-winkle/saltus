@@ -16,7 +16,7 @@
         in
         python.pkgs.buildPythonApplication {
           pname = "saltus";
-          version = "0.1.0";
+          version = "0.2.0";
           format = "pyproject";
           src = ./.;
 
@@ -25,7 +25,7 @@
             pkgs.qt6.qtbase
             pkgs.qt6.qtwayland
             pkgs.qt6.qtmultimedia # sounds (QSoundEffect)
-            pkgs.qt6.qtsvg # the app icon
+            pkgs.qt6.qtsvg # the app icon and the theme art
             pkgs.xcb-util-cursor
           ];
           propagatedBuildInputs = [ python.pkgs.pyside6 ];

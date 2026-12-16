@@ -8,13 +8,14 @@ import time
 import uuid
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from .. import challenges as ch
 from .. import training as tr
 from ..drills import CHECK, DRILLS, TRAINING
-from ..drills.base import Ctx, Options, T, dim, label, panel
+from ..drills.base import Ctx, Options, T, dim, dressed, label, panel
+from . import skin as sk
 
 
 class _Canvas:
@@ -84,6 +85,7 @@ class Leg:
 
 
 class Plan:
+    cool = False                      # offer a cool-down afterwards
     """What to run, one leg at a time.  ``after`` sees each finished leg and returns extra summary lines."""
     title = ""
     strict = False                    # no pausing, no explanations
@@ -123,6 +125,7 @@ class Practice(Plan):
         super().__init__(store)
         self.total, self.mixed, self.only, self.first, self.rng = seconds, mixed, only, first, rng or random.Random()
         self.auto = mixed
+        self.cool = only is None and seconds != 0
         self.title = "Adaptive gauntlet" if mixed else DRILLS[only].name if only else "Session" if seconds != 0 else "Go"
         self.spent = 0.0
         self.last = None
@@ -238,7 +241,7 @@ class Fixed(Plan):
         elif self.before is None:
             sub = "First PR on this device"
         elif self.is_pr:
-            sub = f"New PR. The old one was {self.c.fmt(self.before['score'])}."
+            sub = f"{sk.current().word('pr')} The old one was {self.c.fmt(self.before['score'])}."
         else:
             sub = f"Your PR is {self.c.fmt(self.before['score'])}"
         return {"title": self.title, "big": self.c.fmt(self.total), "sub": sub, "rows": rows, "star": self.is_pr}
@@ -273,6 +276,7 @@ class Check(Plan):
 
 class Stage(QWidget):
     closed = Signal()
+    cooldown = Signal()
     finished = Signal(object)                  # the Plan
 
     def __init__(self, store, sound, parent=None, clock=time.perf_counter):
@@ -291,6 +295,7 @@ class Stage(QWidget):
         self.buttons = Options([])
         self.swaps: list[float] = []
         self.retry = None
+        self.back, self.back_key = None, None
         self.timer = QTimer(self)
         self.timer.setTimerType(Qt.PreciseTimer)
         self.timer.timeout.connect(self.canvas.update)
@@ -353,7 +358,10 @@ class Stage(QWidget):
             return self.leave()
         self.drill = None
         self.info = self.plan.summary()
-        self.buttons = Options(["Again", "Done"] + (["Copy result"] if getattr(self.plan, "mode", "") == "daily" else []), 3 if getattr(self.plan, "mode", "") == "daily" else 2)
+        self.third = "Copy result" if getattr(self.plan, "mode", "") == "daily" else "Cool down" if self.plan.cool else None
+        w = sk.current().word
+        names = [w("again"), w("done")] + ([self.third] if self.third else [])
+        self.buttons = Options(names, len(names))
         self.copied = False
         self.sound.play("pr" if self.info.get("star") else "done")
         self._enter("summary")
@@ -376,7 +384,7 @@ class Stage(QWidget):
         p.fillRect(QRectF(0, 0, w, h), T().window())
         if self.state == "idle":
             return
-        if self.state == "run":
+        if self.state == "run":                        # always the plain look: see drills/base.py
             self.drill.mouse = self.mouse
             self.drill.tick(self.now)
             if self.drill.done:
@@ -385,7 +393,25 @@ class Stage(QWidget):
             self._hud(p, w, h)
         else:
             p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing | QPainter.SmoothPixmapTransform)
-            getattr(self, "_draw_" + self.state)(p, w, h, min(w, h) / 1000)
+            with dressed(sk.current()) as skin:
+                self._backdrop(p, w, h, skin)
+                getattr(self, "_draw_" + self.state)(p, w, h, min(w, h) / 1000)
+
+    def _backdrop(self, p, w, h, skin) -> None:
+        key = (w, h, skin.id, skin.v)
+        if key != self.back_key:
+            s = min(w / sk.W, h / sk.H) or 1
+            dx, dy = (w / s - sk.W) / 2, (h / s - sk.H) / 2
+            e = sk.Ext(-dx, -dy, sk.W + dx, sk.H + dy)
+            self.back, self.back_key = sk.render(skin.calm(e), e, self.canvas.size(), self.devicePixelRatioF()), key
+        p.drawPixmap(0, 0, self.back)
+        u = min(w, h) / 1000                           # a calm sheet to read from
+        c = QColor(T().window())
+        c.setAlphaF(.84)
+        p.setPen(Qt.NoPen)
+        p.setBrush(c)
+        p.drawRoundedRect(QRectF(w * .05, h * .05, w * .9, h * .91), 16 * u, 16 * u)
+        p.setBrush(Qt.NoBrush)
 
     def _done_once(self) -> None:
         if self.state == "run" and self.drill and self.drill.done:
@@ -429,7 +455,7 @@ class Stage(QWidget):
             if left <= 0:
                 QTimer.singleShot(0, lambda: self.state == "card" and self._begin())
         else:
-            label(p, QRectF(0, h * .75, w, 50 * u), "Space to start", 28 * u)
+            label(p, QRectF(0, h * .75, w, 50 * u), sk.current().word("start"), 28 * u)
             extra = f"Starting from {d.fmt(d.value(l.level))}" if l.adaptive and not d.blocks and not self.new_to_you else ""
             if d.id == "ufov" and not extra:
                 extra = f"Your screen can flash for {1000 / self.screen_hz():.1f} ms at the shortest ({self.screen_hz():.0f} Hz)"
@@ -479,6 +505,9 @@ class Stage(QWidget):
         elif self.state == "summary":
             if i == 0 and self.retry:
                 self.start(self.retry(), self.retry)
+            elif i == 2 and self.third == "Cool down":
+                self.leave()
+                self.cooldown.emit()
             elif i == 2:
                 QApplication.clipboard().setText(self.result_text())
                 self.copied = True

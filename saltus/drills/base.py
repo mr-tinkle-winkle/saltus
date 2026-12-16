@@ -214,8 +214,31 @@ class Drill:
 
 # ---------------------------------------------------------------- drawing helpers
 
+# Drills are drawn in one plain look whatever the theme, so scores stay comparable.  Screens around
+# them (cue cards, summaries, charts) are drawn inside ``with dressed(skin):`` and follow the theme.
+PLAIN = {"dark": kit.presets.dark(), "light": kit.presets.light()}
+_screen = ["dark"]
+_dress: list = []
+
+
+def set_screen(name: str) -> None:
+    _screen[0] = name if name in PLAIN else "dark"
+
+
+class dressed:
+    def __init__(self, skin):
+        self.skin = skin
+
+    def __enter__(self):
+        _dress.append(self.skin)
+        return self.skin
+
+    def __exit__(self, *_):
+        _dress.pop()
+
+
 def T():
-    return kit.Theme()
+    return kit.Theme(_dress[-1].kit_style if _dress else PLAIN[_screen[0]])
 
 
 def dim(a: float = 0.55) -> QColor:
@@ -225,6 +248,8 @@ def dim(a: float = 0.55) -> QColor:
 
 
 def font(px: float, bold=False) -> QFont:
+    if _dress:
+        return _dress[-1].font(px, "display" if bold and px >= 16 else "body", bold=None if bold and px >= 16 else bold)
     f = QFont()
     f.setPixelSize(max(7, int(px)))
     f.setBold(bold)
@@ -323,9 +348,12 @@ class Options:
         for i, (r, t) in enumerate(zip(self.rects, self.texts)):
             good, bad = right == i, right is not None and chosen == i and right != i
             hover = right is None and r.contains(mouse)
-            fill = T().text() if good else T().secondary() if hover else T().accent()
-            panel(p, r, fill, T().danger() if bad else T().border(), width=2.5 if bad else 1.2)
-            ink = kit.contrast_text(fill)
+            if _dress:
+                ink = _dress[-1].button(p, r, float(hover), False, i == 0, False)
+            else:
+                fill = T().text() if good else T().secondary() if hover else T().accent()
+                panel(p, r, fill, T().danger() if bad else T().border(), width=2.5 if bad else 1.2)
+                ink = kit.contrast_text(fill)
             num = QColor(ink)
             num.setAlphaF(0.6)
             label(p, QRectF(r.x() + px * .5, r.y(), px * 1.2, r.height()), str(i + 1), px * .8, color=num)

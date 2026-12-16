@@ -1,22 +1,40 @@
 from __future__ import annotations
 
+import datetime as dt
 import signal
 import sys
 
-from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
+from PySide6.QtCore import QFileSystemWatcher, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
-from PySide6.QtWidgets import QApplication, QButtonGroup, QHBoxLayout, QMainWindow, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 
+from .. import challenges as ch
 from .. import qt_ui_kit as kit
+from ..drills.base import set_screen
 from ..friends import Friends
+from ..rest import BY_ID as REST
+from ..rest import Exercise
 from ..store import Store
 from . import pages as P
-from .parts import font, text
+from . import skin as sk
+from .parts import set_moving
+from .shell import Shell
+from .sitter import Sitter
 from .sounds import Sound
-from .stage import Stage
+from .stage import Fixed, Practice, Stage
 
 PAGES = [("Train", P.TrainPage), ("Drills", P.DrillsPage), ("Challenges", P.ChallengesPage), ("Progress", P.ProgressPage),
-         ("Check", P.CheckPage), ("Friends", P.FriendsPage), ("Settings", P.SettingsPage)]
+         ("Check", P.CheckPage), ("Rest", P.RestPage), ("Friends", P.FriendsPage), ("Settings", P.SettingsPage)]
+
+
+def load_theme(store: Store) -> sk.Skin:
+    name = store.get("ui_theme", sk.DEFAULT)
+    if store.get("theme") == "light" and store.get("drill_screen") is None:
+        store.set("drill_screen", "light")              # 0.1 had one dark / light switch for everything
+    skin = sk.use(name, int((store.get("theme_variants", {}) or {}).get(name, 0)))
+    set_screen(store.get("drill_screen", "dark"))
+    set_moving(store.get("animations", True))
+    return skin
 
 
 class Window(QMainWindow):
@@ -26,16 +44,21 @@ class Window(QMainWindow):
         self.friends = Friends(store)
         self.sound = Sound(store, self)
         self.setWindowTitle("Saltus")
-        self.setMinimumSize(980, 640)
+        self.setMinimumSize(1080, 715)
         self.resize(1240, 820)
         self.outer = QStackedWidget()
         self.setCentralWidget(self.outer)
         # made once and kept: putting a GL surface into a window later makes Qt rebuild the window
         self.stage = Stage(store, self.sound)
         self.stage.closed.connect(self._stage_closed)
+        self.stage.cooldown.connect(self.cool_down)
         self.stage.finished.connect(lambda *_: self.share(soon=True))
+        self.sitter = Sitter(store, self.sound)
+        self.sitter.closed.connect(self._stage_closed)
+        self.sitter.saved.connect(lambda: self.share(soon=True))
         self.outer.addWidget(self.stage)
-        self.home = None
+        self.outer.addWidget(self.sitter)
+        self.home: "Shell | None" = None
         self.was_full = False
         self.build()
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full)
@@ -52,35 +75,13 @@ class Window(QMainWindow):
     # ---- pages
     def build(self, page: str = "Train") -> None:
         old = self.home
-        self.home = QWidget()
-        self.home.setAutoFillBackground(True)
-        lay = QHBoxLayout(self.home)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(0)
-        side = QWidget()
-        side.setFixedWidth(196)
-        v = QVBoxLayout(side)
-        v.setContentsMargins(18, 26, 10, 18)
-        v.setSpacing(0)
-        v.addWidget(text("Saltus", 25, True))
-        v.addSpacing(18)
-        self.nav = QButtonGroup(self)
-        self.pages = QStackedWidget()
+        self.home = Shell(self.store)
+        self.home.want.connect(self._show)
+        self.home.act.connect(self._act)
         self.made: dict[int, QWidget] = {}
-        for i, (name, _) in enumerate(PAGES):
-            b = kit.SegmentButton(None, "top" if i == 0 else "bottom" if i == len(PAGES) - 1 else "middle", name)
-            b.setFont(font(15))
-            b.setFixedHeight(44)
-            self.nav.addButton(b, i)
-            v.addWidget(b)
-            self.pages.addWidget(QWidget())
-        self.nav.idClicked.connect(self._show)
-        v.addStretch(1)
-        lay.addWidget(side)
-        lay.addWidget(self.pages, 1)
         self.outer.addWidget(self.home)
-        self.open_page(page)
         self.outer.setCurrentWidget(self.home)
+        self._show([n for n, _ in PAGES].index(page), animate=False)
         if old:
             self.outer.removeWidget(old)
             old.hide()
@@ -89,41 +90,84 @@ class Window(QMainWindow):
     def open_page(self, name: str) -> None:
         self._show([n for n, _ in PAGES].index(name))
 
-    def _show(self, i: int) -> None:
+    def _show(self, i: int, animate=True) -> None:
+        if i == 0 and sk.current().scene:
+            self.home.show_page(0, None, animate)
+            return
         if i not in self.made:
-            w = PAGES[i][1](self)
-            old = self.pages.widget(i)
-            self.pages.insertWidget(i, w)
-            self.pages.removeWidget(old)
-            old.deleteLater()
-            self.made[i] = w
-        self.nav.button(i).setChecked(True)
-        self.pages.setCurrentIndex(i)
+            self.made[i] = PAGES[i][1](self)
+            self.made[i].setFont(sk.current().font(14))
+            for w in self.made[i].findChildren(kit.CustomComboBox) + self.made[i].findChildren(kit.CustomCheckBox) + self.made[i].findChildren(kit.CustomLineEdit):
+                w.setFont(sk.current().font(13))
         self.made[i].refresh()
+        self.home.show_page(i, self.made[i], animate)
 
     @property
     def page(self):
-        return self.made.get(self.pages.currentIndex())
+        return self.home.page
 
-    def set_theme(self, name: str) -> None:
-        self.store.set("theme", name)
-        kit.set_style(kit.presets.light() if name == "light" else kit.presets.dark())
+    def set_theme(self, name: str, variant: "int | None" = None) -> None:
+        saved = dict(self.store.get("theme_variants", {}) or {})
+        if variant is not None:
+            saved[name] = variant
+            self.store.set("theme_variants", saved)
+        self.store.set("ui_theme", name)
+        load_theme(self.store)
         kit.apply_palette()
-        self.build("Settings")
+        # later: the click that got us here is still being handled by a widget that's about to go
+        QTimer.singleShot(0, lambda: self.build("Settings"))
 
-    # ---- training
-    def run(self, make_plan) -> None:
+    def apply_motion(self) -> None:
+        set_moving(self.store.get("animations", True))
+        set_screen(self.store.get("drill_screen", "dark"))
+
+    # ---- the Train page
+    def _act(self, a: str) -> None:
+        s = self.store
+        secs = {"5": 300, "15": 900, "open": None}
+        if a == "go":
+            nxt = self.home.next
+            self.run(lambda: Practice(s, 0, first=nxt))
+        elif a[0] in "sg" and a[1:] in secs:
+            self.run(lambda: Practice(s, secs[a[1:]], mixed=a[0] == "g"))
+        elif a == "daily":
+            self.run(lambda: Fixed(s, ch.daily(), "daily", dt.date.today().isoformat()))
+        elif a == "cool":
+            self.cool_down()
+        elif a == "rest":
+            self.open_page("Rest")
+        elif a.startswith("drill:"):
+            self.run(lambda: Practice(s, 90, only=a[6:]))
+        elif a.startswith("group:"):
+            self.open_page("Drills")
+            self.page.reveal(a[6:])
+
+    # ---- training and resting
+    def _enter(self, w: QWidget) -> None:
         self.was_full = self.isFullScreen()
         if self.store.get("fullscreen", True) and not self.was_full:
             self.showFullScreen()
-        self.outer.setCurrentWidget(self.stage)
+        self.outer.setCurrentWidget(w)
+
+    def run(self, make_plan) -> None:
+        self._enter(self.stage)
         self.stage.start(make_plan(), make_plan)
+
+    def sit(self, x: Exercise, minutes: float, straight_in=False) -> None:
+        self._enter(self.sitter)
+        self.sitter.begin(x, minutes, straight_in)
+
+    def cool_down(self) -> None:
+        self.sit(REST["breathe"], 1, straight_in=True)
 
     def _stage_closed(self) -> None:
         self.outer.setCurrentWidget(self.home)
         if self.isFullScreen() and not self.was_full:
             self.showNormal()
-        if self.page:
+        if self.home.scene:
+            self.home.refresh_scene()
+            self.home.setFocus()
+        elif self.page:
             self.page.refresh()
 
     def toggle_full(self) -> None:
@@ -158,6 +202,8 @@ class Window(QMainWindow):
     def closeEvent(self, e) -> None:
         if self.outer.currentWidget() is self.stage and self.stage.state in ("run", "paused"):
             self.stage.leave()                # keeps a practice run that was long enough
+        elif self.outer.currentWidget() is self.sitter:
+            self.sitter.leave()
         self.share()
         self.sound.close()
         super().closeEvent(e)
@@ -174,7 +220,7 @@ def main(argv=None) -> int:
     app = QApplication(argv)
     app.setWindowIcon(QIcon.fromTheme("saltus"))
     store = Store()
-    kit.install(app, kit.presets.light() if store.get("theme") == "light" else kit.presets.dark())
+    kit.install(app, load_theme(store).kit_style)
     win = Window(store)
     win.show()
     signal.signal(signal.SIGINT, lambda *_: win.close())
@@ -184,4 +230,4 @@ def main(argv=None) -> int:
     return app.exec()
 
 
-__all__ = ["Window", "main", "Qt"]
+__all__ = ["Window", "main", "load_theme"]

@@ -10,7 +10,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
-from ..drills.base import T, dim, draw_shape, font, label, panel
+from ..drills.base import T, dim, draw_shape, dressed, font, label, panel
+from . import skin as sk
 
 STYLES = [(Qt.SolidLine, "circle", True, 1.0), (Qt.DashLine, "diamond", False, .75), (Qt.DotLine, "triangle", False, .75), (Qt.DashDotLine, "square", False, .75)]
 
@@ -51,6 +52,10 @@ class Chart(QWidget):
         self.update()
 
     def paintEvent(self, _):
+        with dressed(sk.current()):
+            self._paint()
+
+    def _paint(self):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
         w, h = self.width(), self.height()
@@ -99,7 +104,7 @@ class Chart(QWidget):
             p.drawPath(path)
             rad = 4.2 if len(pts) < 60 else 2.6
             for q, t, v, m in pts:
-                draw_shape(p, "circle", q, rad + 2, True, T().base())
+                draw_shape(p, "circle", q, rad + 2, True, T().surface())
                 if m.get("star"):
                     draw_shape(p, "star", q, 7.5)
                 else:
@@ -111,7 +116,7 @@ class Chart(QWidget):
                 dash, shape, solid, a = STYLES[i % len(STYLES)]
                 p.setPen(QPen(dim(a), 2, dash, Qt.RoundCap))
                 p.drawLine(QPointF(x, 12), QPointF(x + 26, 12))
-                draw_shape(p, "circle", QPointF(x + 13, 12), 6, True, T().base())
+                draw_shape(p, "circle", QPointF(x + 13, 12), 6, True, T().surface())
                 draw_shape(p, shape, QPointF(x + 13, 12), 4.2, solid, dim(a), 1.6)
                 tw = fm.horizontalAdvance(s["name"]) + 10
                 label(p, QRectF(x + 32, 2, tw, 20), s["name"], 12, align=Qt.AlignLeft | Qt.AlignVCenter)
@@ -142,8 +147,11 @@ class Spark(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
 
     def paintEvent(self, _):
-        if len(self.vals) < 2:
-            return
+        if len(self.vals) >= 2:
+            with dressed(sk.current()):
+                self._paint()
+
+    def _paint(self):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         lo, hi = min(self.vals), max(self.vals)

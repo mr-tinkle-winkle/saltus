@@ -1,6 +1,6 @@
 [project]
 name = "saltus"
-version = "0.1.0"
+version = "0.2.0"
 description = "Short, adaptive brain training: vision, memory, control, reasoning, spatial and precision drills"
 requires-python = ">=3.11"
 dependencies = ["PySide6"]
@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 include = ["saltus*"]
 
 [tool.setuptools.package-data]
-saltus = ["sounds/*.wav", "qt_ui_kit/*.md"]
+saltus = ["sounds/*.wav", "sounds/rest/*.wav", "fonts/*", "qt_ui_kit/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

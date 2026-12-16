@@ -4,49 +4,25 @@ import datetime as dt
 import statistics
 import time
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QButtonGroup, QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from .. import challenges as ch
 from .. import qt_ui_kit as kit
 from .. import training as tr
 from ..drills import CHECK, DRILLS, GROUPS, TRAINING
-from ..drills.base import Drill
+from ..rest import BREATHS, EXERCISES
+from . import skin as sk
 from .chart import Chart, Spark
-from .parts import Button, Card, Page, Table, clear, grid, row, text
+from .parts import Button, Card, Choice, Page, Table, clear, grid, row, text
+from .sitter import SOUNDS
 from .stage import Check, Fixed, Practice, usable
 
 
 def ago(ts) -> str:
     d = (dt.date.today() - dt.date.fromtimestamp(ts)).days
     return "today" if d <= 0 else "yesterday" if d == 1 else f"{d} days ago" if d < 60 else f"{d // 30} months ago"
-
-
-class Choice(QWidget):
-    """A strip of touching segment buttons; one is always on."""
-    changed = Signal(int)
-
-    def __init__(self, names, on=0, width=None):
-        super().__init__()
-        l = QHBoxLayout(self)
-        l.setContentsMargins(0, 0, 0, 0)
-        l.setSpacing(0)
-        self.group = QButtonGroup(self)
-        for i, n in enumerate(names):
-            pos = "full" if len(names) == 1 else "left" if i == 0 else "right" if i == len(names) - 1 else "middle"
-            b = kit.SegmentButton(None, pos, n)
-            b.setFixedHeight(34)
-            if width:
-                b.setFixedWidth(width)
-            self.group.addButton(b, i)
-            l.addWidget(b)
-        l.addStretch(1)
-        self.group.button(on).setChecked(True)
-        self.group.idClicked.connect(self.changed)
-
-    @property
-    def index(self):
-        return self.group.checkedId()
 
 
 class TrainPage(Page):
@@ -108,7 +84,7 @@ class TrainPage(Page):
         st = tr.drill_stats(s, [x.id for x in TRAINING])
         weak = sorted(((v["struggle"], k) for k, v in st.items() if (v["struggle"] or 0) > .3), reverse=True)[:3]
         day0 = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
-        mins = sum(r["seconds"] or 0 for r in s.runs(since=day0)) / 60
+        mins = sum(r["seconds"] or 0 for r in s.runs(since=day0) if r["mode"] != "rest") / 60
         bits = [f"{mins:.0f} minutes today." if mins >= 1 else "Nothing yet today."]
         if weak:
             bits.append("Below your usual lately: " + ", ".join(DRILLS[k].name for _, k in weak) + ".")
@@ -124,13 +100,19 @@ class DrillsPage(Page):
         self.lay.addLayout(self.box)
         self.lay.addStretch(1)
 
+    def reveal(self, group):
+        """Scroll to a group (after the layout has settled)."""
+        QTimer.singleShot(0, lambda: group in self.heads and self.verticalScrollBar().setValue(self.heads[group].y() - 10))
+
     def refresh(self):
         s = self.win.store
         clear(self.box)
+        self.heads = {}
         stats = tr.drill_stats(s, [d.id for d in TRAINING])
         for g in GROUPS:
             self.box.addSpacing(6)
-            self.box.addWidget(text(g, 17, True))
+            self.heads[g] = text(g, 17, True)
+            self.box.addWidget(self.heads[g])
             gr = grid()
             for i in range(3):
                 gr.setColumnStretch(i, 1)
@@ -138,7 +120,7 @@ class DrillsPage(Page):
                 runs = [r for r in s.runs(d.id, ("practice",), device=s.device) if r["level"] is not None]
                 c = Card(True, spacing=4)
                 c.setObjectName("drill-" + d.id)
-                c.setFixedHeight(142)
+                c.setMinimumHeight(142)
                 c.lay.addLayout(row(text(d.name, 16, True, wrap=False), None, text(d.fmt(runs[-1]["value"]) if runs else "new", 14, True, wrap=False)))
                 c.add(text(d.blurb, 13, faded=True))
                 c.lay.addStretch(1)
@@ -206,24 +188,24 @@ class ProgressPage(Page):
             for c in ch.CHALLENGES:
                 if c.kind != "gauntlet" and c.legs[0][0] == d.id:
                     self.what.addItem(f"{d.name}: {c.name}", ("challenge", c.id))
-        self.what.setMinimumWidth(270)
+        self.what.setMinimumWidth(220)
         self.device, self.friend = kit.CustomComboBox(), kit.CustomComboBox()
-        self.device.setMinimumWidth(170)
-        self.friend.setMinimumWidth(180)
-        self.range = Choice([r[0] for r in RANGES], 1, 74)
-        self.lay.addLayout(row(self.what, self.device, self.friend, None, self.range))
+        self.device.setMinimumWidth(130)
+        self.friend.setMinimumWidth(140)
+        self.range = Choice([r[0] for r in RANGES], 1)
+        self.as_table = kit.CustomCheckBox("Show as a table")
+        self.lay.addLayout(row(self.what, self.device, self.friend, None))
+        self.lay.addLayout(row(self.range, None, self.as_table))
         self.tiles = QHBoxLayout()
         self.tiles.setSpacing(12)
         self.lay.addLayout(self.tiles)
         holder = Card(margins=14)
         self.chart = Chart()
-        self.chart.setMinimumHeight(380)
+        self.chart.setMinimumHeight(340)
         holder.add(self.chart)
         self.lay.addWidget(holder, 1)
         self.note = text("", 13, faded=True)
         self.lay.addWidget(self.note)
-        self.as_table = kit.CustomCheckBox("Show as a table")
-        self.lay.addWidget(self.as_table)
         self.table_box = QVBoxLayout()
         self.lay.addLayout(self.table_box)
         latest = [r["drill"] for r in s.runs(modes=tr.TRAIN_MODES)][-1:]
@@ -418,6 +400,7 @@ class FriendsPage(Page):
         self.what.setMinimumWidth(320)
         self.what.addItem("Daily, today", ("daily", 0))
         self.what.addItem("Daily, yesterday", ("daily", 1))
+        self.what.addItem("Rest, last 7 days", ("rest", ""))
         for c in ch.CHALLENGES:
             self.what.addItem(c.name if c.kind == "gauntlet" else f"{DRILLS[c.legs[0][0]].name}: {c.name}", ("challenge", c.id))
         for d in TRAINING:
@@ -464,6 +447,8 @@ class FriendsPage(Page):
         fmt, lower = (lambda v: f"{v:.0f}"), False
         if kind == "daily":
             rows = f.board("daily", (dt.date.today() - dt.timedelta(days=key)).isoformat())
+        elif kind == "rest":
+            fmt, rows = (lambda v: f"{v:.0f} min"), f.board("rest")
         elif kind == "challenge":
             c = ch.BY_ID[key]
             fmt, lower = c.fmt, c.lower_better
@@ -478,10 +463,142 @@ class FriendsPage(Page):
             self.box.addWidget(Table(("", "Name", "Score", "Device", "When"), cells, (0, 3, 2, 4, 2), next((i for i, r in enumerate(rows) if r["name"] == me), None)))
         else:
             self.box.addWidget(Card(margins=20).add(text("Nobody has a score here yet.", 15, faded=True)))
+        if kind == "rest":
+            self.box.addWidget(text("Only people who chose to share their Rest time are here. " + (
+                "You're sharing yours." if self.win.store.get("share_rest", False) else "You aren't, so nobody else sees your row."), 13, faded=True))
         bits = [f"{d['name']} ({d['device']}): updated {ago(d['updated'])}" for d in f.files.values()]
         if f.problems:
             bits.append("Skipped: " + "; ".join(f.problems))
         self.foot.setText("\n".join(bits))
+
+
+class RestPage(Page):
+    def __init__(self, win):
+        super().__init__("Rest", "Nothing here is scored, and Go never picks it. Only the time is kept.")
+        self.win = win
+        s = win.store
+        bar = Card(margins=12, spacing=8)
+        self.sound = kit.CustomComboBox()
+        self.sound.setFont(sk.current().font(13))
+        for k, n in SOUNDS:
+            self.sound.addItem(n, k)
+        self.sound.setCurrentIndex(max(0, self.sound.findData(s.get("rest_sound", "none"))))
+        self.sound.currentIndexChanged.connect(lambda *_: s.set("rest_sound", self.sound.currentData()))
+        self.pattern = kit.CustomComboBox()
+        self.pattern.setFont(sk.current().font(13))
+        for k, (n, _) in BREATHS.items():
+            self.pattern.addItem(n, k)
+        self.pattern.setCurrentIndex(max(0, self.pattern.findData(s.get("breath_pattern", "long"))))
+        self.pattern.currentIndexChanged.connect(lambda *_: s.set("breath_pattern", self.pattern.currentData()))
+        self.pattern.setMinimumWidth(250)
+        self.sound.setMinimumWidth(140)
+        bar.lay.addLayout(row(text("Background", 14, wrap=False), self.sound, None, text("Breathing", 14, wrap=False), self.pattern))
+        self.lay.addWidget(bar)
+        g = grid()
+        for i in range(3):
+            g.setColumnStretch(i, 1)
+        for i, x in enumerate(EXERCISES):
+            c = Card(margins=14, spacing=6)
+            c.add(text(x.name, 18, True), text(x.blurb, 13, faded=True))
+            c.lay.addStretch(1)
+            mins = list(x.minutes)
+            pick = Choice([str(m) for m in mins], mins.index(s.get("rest_len_" + x.id, x.usual)) if s.get("rest_len_" + x.id, x.usual) in mins else 0, 38)
+            pick.changed.connect(lambda k, x=x: s.set("rest_len_" + x.id, x.minutes[k]))
+            b = Button("Begin", lambda x=x, p=pick: win.sit(x, x.minutes[p.index]), strong=True, height=36)
+            b.setObjectName("rest-" + x.id)
+            c.lay.addLayout(row(text("Minutes", 12, faded=True, wrap=False), None))
+            c.add(pick)
+            c.lay.addLayout(row(b, None))
+            g.addWidget(c, i // 3, i % 3)
+        self.lay.addLayout(g)
+        self.total = text("", 14, faded=True)
+        self.lay.addWidget(self.total)
+        self.share = kit.CustomCheckBox("Let friends see my Rest time")
+        self.share.toggled.connect(lambda on: (s.set("share_rest", bool(on)), win.share()))
+        self.lay.addWidget(self.share)
+        self.lay.addStretch(1)
+
+    def refresh(self):
+        s = self.win.store
+        rs = s.runs(modes=("rest",))
+        week = sum(r["seconds"] or 0 for r in rs if r["ts"] > time.time() - 7 * 86400) / 60
+        allt = sum(r["seconds"] or 0 for r in rs) / 60
+        self.total.setText(f"{week:.0f} minutes in the last 7 days, {allt:.0f} in all." if rs else "Try one minute of paced breathing if you're not sure where to start.")
+        self.share.blockSignals(True)
+        self.share.setChecked(bool(s.get("share_rest", False)))
+        self.share.blockSignals(False)
+
+
+def preview(cls, variant: int, data: dict, w: int, dpr: float) -> QPixmap:
+    """A theme's Train page as a thumbnail."""
+    k, e, h = cls(variant), sk.Ext(), round(w * sk.H / sk.W)
+    from PySide6.QtCore import QSize
+    pm = sk.render(k.ground(e, k.scene) + (k.art(data, e) if k.scene else ""), e, QSize(w, h), dpr)
+    p = QPainter(pm)
+    p.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
+    p.scale(w / sk.W, w / sk.W)
+
+    def do(fn, *a):
+        p.save()
+        fn(p, *a)
+        p.restore()
+    if k.scene:
+        do(k.under, data, e, None, 1.0)
+        do(k.over, data, e, 1.0)
+        for x in k.hots(data, e):
+            do(k.paint_hot, x, 0.0, data)
+    else:
+        for i in range(3):
+            do(k.card, QRectF(230, 40 + i * 250, 960, 226), 0.0, False)
+        do(k.button, QRectF(260, 70, 900, 130), 0.0, False, True, False)
+        do(k.t, QRectF(260, 70, 900, 130), "Go", 60, "display", k.c["window"])
+    for i, r in enumerate(k.nav(e, False)):
+        do(k.paint_nav, i, sk.PAGES[i], r, i == 0, 0.0)
+    p.end()
+    return pm
+
+
+class ThemePicker(QLabel):
+    """Cards with a live thumbnail each, drawn one at a time so the page opens at once."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.g = grid(10)
+        self.setLayout(self.g)
+        self.cards, self.todo = {}, []
+        for i in range(3):
+            self.g.setColumnStretch(i, 1)
+        for i, (k, cls) in enumerate(sk.all_skins().items()):
+            c = Card(True, margins=8, spacing=4)
+            c.setObjectName("theme-" + k)
+            pic = QLabel()
+            pic.setFixedSize(212, 140)
+            on = k == sk.current().id
+            c.lay.addWidget(pic, 0, Qt.AlignHCenter)
+            c.add(text(cls.name + ("  (now)" if on else ""), 16, True, wrap=False), text(cls.blurb, 12, faded=True))
+            c.lay.addStretch(1)
+            c.clicked.connect(lambda k=k: win.set_theme(k))
+            self.g.addWidget(c, i // 3, i % 3)
+            self.cards[k] = pic
+            self.todo.append(k)
+        self.data = None
+        self.timer = QTimer(self, interval=5, timeout=self._one)
+
+    def showEvent(self, _):
+        if self.todo:
+            self.timer.start()
+
+    def _one(self):
+        if not self.todo:
+            return self.timer.stop()
+        if self.data is None:
+            from .shell import scene_data
+            self.data = scene_data(self.win.store, ("switch", "not done lately"))
+            return
+        k = self.todo.pop(0)
+        v = int((self.win.store.get("theme_variants", {}) or {}).get(k, 0))
+        self.cards[k].setPixmap(preview(sk.all_skins()[k], v, self.data, 212, self.devicePixelRatioF()))
 
 
 class SettingsPage(Page):
@@ -514,7 +631,8 @@ class SettingsPage(Page):
         field(g, "Your name", self.name)
         self.folder = text(s.get("friends_folder") or "Not chosen yet", 14, wrap=False)
         g.lay.addLayout(row(*self._labelled("Shared folder"), self.folder, None, Button("Choose…", self.choose_folder, 13, height=34), Button("Stop sharing", self.stop, 13, height=34)))
-        g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included.", 13, faded=True))
+        g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included. Rest is left out unless you tick the box below.", 13, faded=True))
+        check(g, "Share my Rest time too", "share_rest", False, win.share)
         g = group("This device")
         self.device = kit.CustomLineEdit(s.device)
         self.device.setMinimumWidth(260)
@@ -545,10 +663,18 @@ class SettingsPage(Page):
             self.boxes[d.id] = b
             gr.addWidget(b, i // 3, i % 3)
         g.lay.addLayout(gr)
-        g = group("Look")
-        self.look = Choice(["Dark", "Light"], 1 if s.get("theme") == "light" else 0, 90)
-        self.look.changed.connect(lambda i: win.set_theme("light" if i else "dark"))
-        g.lay.addLayout(row(self.look, None))
+        g = group("Theme")
+        self.themes = ThemePicker(win)
+        g.add(self.themes)
+        names = [n for n, _ in sk.current().variants]
+        self.look = Choice(names, sk.current().v)
+        self.look.changed.connect(lambda i: win.set_theme(sk.current().id, i))
+        g.lay.addLayout(row(text(f"{sk.current().name} comes in:", 14, wrap=False), self.look, None))
+        check(g, "Animations", "animations", True, win.apply_motion)
+        self.screen_ = Choice(["Dark", "Light"], 1 if s.get("drill_screen") == "light" else 0)
+        self.screen_.changed.connect(lambda i: (s.set("drill_screen", "light" if i else "dark"), win.apply_motion()))
+        g.lay.addLayout(row(text("Drill screen:", 14, wrap=False), self.screen_, None))
+        g.add(text("Drills look the same in every theme, so your scores stay comparable.", 13, faded=True))
         g = group("Your data")
         g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
         self.lay.addStretch(1)
@@ -623,4 +749,4 @@ class SettingsPage(Page):
             self._say("Import", lambda: f"Added {self.win.store.import_json(p)} runs that weren't here already.")
 
 
-__all__ = ["TrainPage", "DrillsPage", "ChallengesPage", "ProgressPage", "CheckPage", "FriendsPage", "SettingsPage", "Drill"]
+__all__ = ["TrainPage", "DrillsPage", "ChallengesPage", "ProgressPage", "CheckPage", "FriendsPage", "SettingsPage", "RestPage"]

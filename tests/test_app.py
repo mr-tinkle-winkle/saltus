@@ -11,7 +11,8 @@ from PySide6.QtWidgets import QApplication, QWidget
 from saltus import challenges as ch
 from saltus import qt_ui_kit as kit
 from saltus.drills import CHECK, TRAINING
-from saltus.gui.app import PAGES, Window
+from saltus.gui import skin as sk
+from saltus.gui.app import PAGES, Window, load_theme
 from saltus.gui.stage import Check, Fixed, Practice
 from saltus.store import Store
 
@@ -19,10 +20,11 @@ from saltus.store import Store
 @pytest.fixture
 def win(tmp_path):
     app = QApplication.instance() or QApplication([])
-    kit.install(app)
     s = Store(tmp_path / "s.db")
     s.set("fullscreen", False)
     s.set("sound", False)
+    s.set("animations", False)
+    kit.install(app, load_theme(s).kit_style)
     w = Window(s)
     w.show()
     QTest.qWait(50)
@@ -71,16 +73,25 @@ def test_pages_open_empty_and_full(win):
     win.open_page("Friends")
     for i in range(win.page.what.count()):
         win.page.what.setCurrentIndex(i)
-    win.set_theme("light")
-    win.set_theme("dark")
+    for name in ("plain", "golgi"):
+        win.set_theme(name, 1)
+        QTest.qWait(20)
+        assert sk.current().id == name and sk.current().v == 1
 
 
-def test_go_with_real_clicks(win):
-    go = next(b for b in win.page.findChildren(QWidget, "go") if b.isVisible())
+@pytest.mark.parametrize("theme", ["plain", "golgi"])
+def test_go_with_real_clicks(win, theme):
+    win.set_theme(theme)
+    QTest.qWait(20)
+    win.open_page("Train")
     win.stage.clock = Clock(25)
-    QTest.mouseClick(go, Qt.LeftButton)
+    if theme == "plain":
+        QTest.mouseClick(next(b for b in win.page.findChildren(QWidget, "go") if b.isVisible()), Qt.LeftButton)
+        picked = win.page.next[0]
+    else:
+        press(win.home, "go")
+        picked = win.home.next[0]
     assert win.outer.currentWidget() is win.stage
-    picked = win.page.next[0]
     mash(win, "summary")
     rs = win.store.runs()
     assert len(rs) == 1 and rs[0]["drill"] == picked and rs[0]["mode"] == "practice"
@@ -88,6 +99,11 @@ def test_go_with_real_clicks(win):
     QTest.qWait(40)
     QTest.keyClick(win.stage, Qt.Key_Escape)
     assert win.outer.currentWidget() is win.home
+
+
+def press(shell, hot):
+    h = next(x for x in shell.items() if x.id == hot)
+    QTest.mouseClick(shell, Qt.LeftButton, pos=shell.to_px(h.r).center())
 
 
 def test_adaptive_gauntlet_switches_and_logs_separately(win):

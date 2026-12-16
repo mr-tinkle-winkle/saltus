@@ -61,6 +61,7 @@ class Sound(QObject):
         self.volume = self.store.get("volume", 70) / 100
 
     def close(self) -> None:
+        self.unloop()
         for e in self._fx.values():
             e.stop()
         self._fx.clear()
@@ -109,6 +110,33 @@ class Sound(QObject):
 
     def letter(self, ch: str) -> None:
         self._start("L" + ch, LETTER_DIR / f"{ch}.wav")
+
+    # ---- Rest
+    def rest(self, name: str) -> None:
+        """A bell or chime.  Not tied to the right / wrong sounds setting."""
+        self._start("rest-" + name, LETTER_DIR / "rest" / f"{name}.wav")
+
+    def loop(self, name: str, level: float = 1.0) -> None:
+        """Background sound for a sitting; '' or 'none' stops it."""
+        self.unloop()
+        path = LETTER_DIR / "rest" / f"{name}.wav"
+        if not self.on or self._cls is None or name in ("", "none") or not path.exists():
+            return
+        self._bed = self._cls(self)
+        self._bed.setSource(QUrl.fromLocalFile(str(path)))
+        self._bed.setLoopCount(self._cls.Loop.Infinite.value)
+        self.loop_level(level)
+        self._bed.play()
+
+    def loop_level(self, level: float) -> None:
+        if getattr(self, "_bed", None) is not None:
+            self._bed.setVolume(self.volume * .7 * max(0.0, min(1.0, level)))
+
+    def unloop(self) -> None:
+        if getattr(self, "_bed", None) is not None:
+            self._bed.stop()
+            self._bed.deleteLater()
+            self._bed = None
 
     def _once(self, samples) -> None:
         self._n = (self._n + 1) % 6                      # a small ring of one-off clips

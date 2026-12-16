@@ -6,7 +6,7 @@ what logicians call a gap in an argument.
 Press **Go** and you get one 90-second drill, chosen for you. Or run a session, a gauntlet, the
 daily, or chase a PR.
 
-![Train](docs/train.png)
+![Golgi, the default theme](docs/train.png)
 
 ## Install (NixOS flake)
 
@@ -42,6 +42,25 @@ Try it without installing: `nix run github:mr-tinkle-winkle/saltus`
 
 Each one adjusts until you get about 80% right.
 
+## Themes
+
+![Themes](docs/themes.png)
+
+Golgi (the default), Strip chart, Six pack, Crag, Iron, Dojo, Raked sand, Answer sheet, Halma, Op art, and Plain.
+Each changes the layout, type, wording and movement, not just the colors, and each has a dark or light version.
+They draw from your real data: branches thicken, plates grow, traces plot your history, and stones gather moss.
+
+Drills look exactly the same in every theme, so scores stay comparable. Pick a theme, its version, and whether
+things move in **Settings > Theme**.
+
+## Rest
+
+Nine exercises: paced breathing, counting breaths, open sitting, body scan, tense and release, soft focus, an eye
+break, five senses, and kind wishes. Optional brown noise, rain or a low drone. Nothing is scored and Go never
+picks one. A one-minute cool-down is offered after sessions.
+
+Only the time is kept, and it **stays private** unless you tick "Let friends see my Rest time".
+
 ## How it decides things
 
 - **Go** picks something you're struggling with half the time, something you haven't done lately 30%
@@ -74,7 +93,7 @@ There's no server. Each person's app writes one file into a shared folder and Sy
 
 Your file is `<name>.<device>.json`, so two of your own computers never fight over one file; friends see
 them combined under your name. **Everything you do in Saltus is visible to anyone in that folder,
-practice included.**
+practice included.** The exception is Rest, which is left out unless you choose to share it.
 
 ## Your data
 
@@ -86,7 +105,10 @@ practice included.**
 nix develop
 python -m saltus
 pytest                       # everything, a few minutes
-python tools/shots.py out/   # screenshots of every page and drill
+python tools/shots.py out/ golgi crag:1     # screenshots of themes (name, or name:1 for its other version)
+python tools/shots.py out/                  # screenshots of every drill
 ```
 
 `HANDOFF.md` explains how it's put together.
+
+The fonts in `saltus/fonts` are open source (SIL OFL or Apache 2.0); each license is next to them.

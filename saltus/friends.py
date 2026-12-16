@@ -70,7 +70,8 @@ class Friends:
         if not self.ready:
             return None
         self.folder.mkdir(parents=True, exist_ok=True)
-        rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device)]
+        shares_rest = bool(self.store.get("share_rest", False))
+        rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device) if r["mode"] != "rest" or shares_rest]
         path = self.folder / self.my_file()
         data = {"saltus": 1, "name": self.name, "device": self.store.device, "updated": time.time(), "cols": COLS, "runs": rows}
         # Syncthing skips its own temporary-file names, so a half-written file is never sent
@@ -168,7 +169,12 @@ class Friends:
         """Best first: [{name, score, device, hz, ts}]."""
         rows = []
         for name, runs in self.people().items():
-            if mode == "level":
+            if mode == "rest":
+                rs = [r for r in runs if r["mode"] == "rest" and r["ts"] > time.time() - 7 * 86400]
+                if not rs:
+                    continue
+                r = dict(rs[-1], score=sum(r["seconds"] or 0 for r in rs) / 60, hz=None)
+            elif mode == "level":
                 rs = sorted((r for r in runs if r["drill"] == drill and r["mode"] == "practice" and r["level"] is not None), key=lambda r: r["ts"])
                 if not rs:
                     continue

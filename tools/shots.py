@@ -1,4 +1,5 @@
-"""Screenshots of every page and drill, with made-up history.  python tools/shots.py OUTDIR [light]"""
+"""Screenshots with made-up history.  python tools/shots.py OUTDIR [THEME[:VARIANT] ...] [-dDRILL ...] [--size WxH]
+With themes named: every page of each, the cue card, the summary and a Rest exercise.  Without: every drill."""
 import os
 import random
 import sys
@@ -13,8 +14,9 @@ from PySide6.QtWidgets import QApplication
 from saltus import challenges as ch, qt_ui_kit as kit
 from saltus.drills import DRILLS
 from saltus.friends import Friends
-from saltus.gui.app import PAGES, Window
+from saltus.gui.app import PAGES, Window, load_theme
 from saltus.gui.stage import Practice
+from saltus.rest import BY_ID as REST
 from saltus.store import Store
 
 
@@ -43,32 +45,67 @@ def history(s, seed=1, gain=14, days=45, hz=500.0):
 
 
 def main():
-    out, theme = sys.argv[1], "light" if "light" in sys.argv else "dark"
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out"); ap.add_argument("themes", nargs="*"); ap.add_argument("-d", action="append", default=[])
+    ap.add_argument("--size", default="1240x820"); ap.add_argument("--pages", default=",".join(n for n, _ in PAGES)); ap.add_argument("--fresh", action="store_true")
+    a = ap.parse_args()
+    out = a.out
     os.makedirs(out, exist_ok=True)
     tmp = tempfile.mkdtemp()
     app = QApplication([])
-    kit.install(app, getattr(kit.presets, theme)())
     for i, (n, d) in enumerate((("apple", "box"), ("T", "tower"))):
         s = Store(f"{tmp}/{n}.db")
         s.set("device_name", d); s.set("player_name", n); s.set("friends_folder", tmp + "/share")
         history(s, i + 5, 8, hz=144.0)
         Friends(s).publish()
     s = Store(f"{tmp}/me.db")
-    for k, v in (("device_name", "true-larp"), ("player_name", "mrtw"), ("friends_folder", tmp + "/share"), ("fullscreen", False), ("sound", False), ("progress_drill", "ufov")):
+    for k, v in (("device_name", "true-larp"), ("player_name", "mrtw"), ("friends_folder", tmp + "/share"), ("fullscreen", False), ("sound", False),
+                 ("progress_drill", "ufov"), ("animations", False)):
         s.set(k, v)
-    history(s)
+    if not a.fresh:
+        history(s)
+    kit.install(app, load_theme(s).kit_style)
+    for th in a.themes:
+        name, _, v = th.partition(":")
+        s.set("ui_theme", name); s.set("theme_variants", {name: int(v or 0)})
+        load_theme(s); kit.apply_palette()
+        w = Window(s)
+        w.resize(*map(int, a.size.split("x")))
+        w.show()
+        QTest.qWait(120)
+        tag = f"{out}/{name}{v}"
+        for n in a.pages.split(","):
+            if not n:
+                continue
+            w.open_page(n)
+            if n == "Progress":
+                w.page.friend.setCurrentIndex(1)
+            QTest.qWait(500 if n == "Settings" else 60)
+            if n == "Settings":
+                w.page.verticalScrollBar().setValue(760)
+                QTest.qWait(60)
+            w.home.grab().save(f"{tag}-{n.lower()}.png")
+        w.run(lambda: Practice(s, 90, only="ufov"))
+        QTest.qWait(60)
+        w.stage.grab().save(f"{tag}-card.png")
+        w.stage.leave()
+        w.sit(REST["breathe"], 3)
+        w.sitter._start()
+        w.sitter.sat = 14.5
+        QTest.qWait(60)
+        w.sitter.grab().save(f"{tag}-sit.png")
+        w.sitter.sat = 0
+        w.sitter.leave()
+        w.close()
+    if a.themes and not a.d:
+        return
     w = Window(s)
     w.show()
-    QTest.qWait(400)
-    for n, _ in PAGES:
-        w.open_page(n)
-        if n == "Progress":
-            w.page.friend.setCurrentIndex(1)
-        QTest.qWait(250)
-        w.grab().save(f"{out}/page-{n.lower()}.png")
+    QTest.qWait(100)
     show = {"ufov": "flash where", "mot": "mark", "nback": "stim", "span": "test recall", "switch": "ask", "stop": "arrow", "stroop": "ask", "dropped": "card ask",
             "interval": "ready", "pitch": "find", "rhythm": "tap", "colour": "show find", "t-update": "ask", "t-search": "ask", "t-rules": "rules"}
-    only = [a[2:] for a in sys.argv if a.startswith("-d")]
+    only = a.d
     for d in DRILLS.values():
         if only and d.id not in only:
             continue
