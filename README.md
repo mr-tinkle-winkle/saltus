@@ -53,6 +53,14 @@ They draw from your real data: branches thicken, plates grow, traces plot your h
 Drills look exactly the same in every theme, so scores stay comparable. Pick a theme, its version, and whether
 things move in **Settings > Theme**.
 
+## Sound
+
+Every theme has its own set: droplets for Golgi, carabiners for Crag, plates for Iron, a lyre for Halma. Buttons, right
+and wrong answers and PRs all have one, at the same loudness in every theme. **Settings > Sound** turns each kind off,
+or keeps one set whatever the theme.
+
+It plays through `pw-play`. If you hear nothing, run `saltus --sound-test`.
+
 ## Rest
 
 Nine exercises: paced breathing, counting breaths, open sitting, body scan, tense and release, soft focus, an eye

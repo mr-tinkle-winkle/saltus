@@ -253,8 +253,13 @@ def test_rhythm_is_loaded_before_it_starts(app):
         def ready_clicks(self, t): calls.append(("ready", t))
         def play_clicks(self): calls.append(("play",))
         def play(self, n): calls.append((n,))
+        def beat(self): calls.append(("beat",))
     d = make(DRILLS["rhythm"], level=10, sound=Fake())
     d.begin(0.0)
     assert calls[0][0] == "ready" and min(calls[0][1]) >= .25 and len(calls) == 1
     d.tick(1.0)
     assert calls[1] == ("play",)
+    while d.phase != "tap":
+        d.tick(d.now + .1)
+    d.press(Qt.Key_Space)
+    assert calls[2] == ("beat",)

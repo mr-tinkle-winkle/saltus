@@ -203,6 +203,8 @@ class Sitter(QWidget):
             self._choose(self.buttons.hit(q.x(), q.y()))
 
     def _choose(self, i) -> None:
+        if i is not None and not (self.state == "card" and i == 0):      # Begin has the bell
+            self.sound.cue("back" if i else "tap")
         if i is None:
             return
         self._start() if self.state == "card" and i == 0 else self.leave()
@@ -212,6 +214,7 @@ class Sitter(QWidget):
             return
         k = e.key()
         if k == Qt.Key_Escape:
+            self.sound.cue("back")
             self.leave()
         elif self.state == "sit":
             if self.ex.kind == "count" and k == Qt.Key_Space:

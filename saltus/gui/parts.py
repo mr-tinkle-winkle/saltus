@@ -6,6 +6,7 @@ from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel,
 
 from .. import qt_ui_kit as kit
 from . import skin as sk
+from .sounds import cue
 
 
 def role_for(px, bold) -> str:
@@ -73,7 +74,7 @@ def set_moving(on: bool) -> None:
 
 
 class Button(Hover, QAbstractButton):
-    def __init__(self, s, fn=None, px=14, bold=False, strong=False, height=38, width=None):
+    def __init__(self, s, fn=None, px=14, bold=False, strong=False, height=38, width=None, sound="tap"):
         super().__init__()
         self.init_hover()
         self.setText(s)
@@ -85,6 +86,8 @@ class Button(Hover, QAbstractButton):
         self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
+        if sound:
+            self.clicked.connect(lambda *_: cue(sound))
         if fn:
             self.clicked.connect(lambda *_: fn())
 
@@ -141,6 +144,7 @@ class Card(Hover, QWidget):
         self.lay.setContentsMargins(margins, margins, margins, margins)
         self.lay.setSpacing(spacing)
         if clickable:
+            self.clicked.connect(lambda: cue("tap"))
             self.setCursor(Qt.PointingHandCursor)
             self.setFocusPolicy(Qt.TabFocus)
 

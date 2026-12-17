@@ -113,6 +113,7 @@ class Pitch(Reproduce):
     how = ["Listen to the note.", "Move the mouse and click to hear other notes. Right is higher.", "Press Enter when it matches."]
     keys = "click to hear, Enter to confirm"
     unit, base, rate, needs_sound, par = "cents", 320.0, .963, True, 5
+    own_sounds = True
 
     @classmethod
     def fmt(cls, v):
@@ -123,7 +124,7 @@ class Pitch(Reproduce):
         self.off = rng.uniform(-450, 450)                 # so the middle of the bar is never the answer
         self.noise = [220 * 2 ** rng.uniform(0, 1.6) for _ in range(min(5, int(max(0, level - 18) // 9)))]
         self.x, self.heard, self.i = None, 0, 0
-        self.go("listen")
+        self.go("ready")                   # lets the sound before it die away
 
     def play(self, f, dur=.7):
         if self.ctx.sound:
@@ -136,7 +137,9 @@ class Pitch(Reproduce):
             self.play(self.f, 1.0)
 
     def step(self):
-        if self.phase == "listen" and self.since >= 1.9:
+        if self.phase == "ready" and self.since >= .7:
+            self.go("listen")
+        elif self.phase == "listen" and self.since >= 1.9:
             self.go("noise")
         elif self.phase == "noise":
             if self.i < len(self.noise):
@@ -170,8 +173,8 @@ class Pitch(Reproduce):
 
     def draw(self, p, w, h):
         u, b = min(w, h) / 1000, self._bar()
-        if self.phase in ("listen", "noise"):
-            label(p, QRectF(0, h * .4, w, 90 * u), "Remember this note" if self.phase == "listen" else "Ignore these" if self.noise else "", 36 * u)
+        if self.phase in ("ready", "listen", "noise"):
+            label(p, QRectF(0, h * .4, w, 90 * u), "Remember this note" if self.phase != "noise" else "Ignore these" if self.noise else "", 36 * u)
             return
         panel(p, b, T().surface(), T().border())
         fb = self.phase == "feedback"
@@ -197,7 +200,7 @@ class Rhythm(Reproduce):
     how = ["Listen to the taps. The circle flashes along.", "Tap the same rhythm back on space.", "Only the gaps between taps count, so start whenever you like."]
     keys = "tap space"
     LEAD = .3                       # silence before the first tap, so a sleeping sound card doesn't swallow it
-    needs_sound = True
+    needs_sound = own_sounds = True
     unit, base, rate = "ms", 150.0, .974
 
     @classmethod
@@ -234,7 +237,7 @@ class Rhythm(Reproduce):
             return
         self.taps.append(self.now)
         if self.ctx.sound:
-            self.ctx.sound.play("tap")
+            self.ctx.sound.beat()
         if len(self.taps) == len(self.times):
             want = [b - a for a, b in zip(self.times, self.times[1:])]
             got = [b - a for a, b in zip(self.taps, self.taps[1:])]

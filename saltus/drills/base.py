@@ -49,6 +49,7 @@ class Drill:
     climbable = True
     sprintable = True
     rev = 1                         # goes up when a change makes old challenge scores incomparable
+    own_sounds = False              # plays its own when you press something
     tested = False                  # True: transfer check only, never trainable
 
     def __init__(self, ctx: Ctx):
@@ -179,6 +180,10 @@ class Drill:
         if self.since > 0.25:
             self.paused += self.since
             self._next()
+
+    def mark(self) -> tuple:
+        """Changes whenever input does something."""
+        return (self.n, self.phase, *(len(getattr(self, a, ())) for a in ("given", "chosen", "typed", "taps")))
 
     # ---- result
     def result(self) -> dict:

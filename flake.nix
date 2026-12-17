@@ -16,7 +16,7 @@
         in
         python.pkgs.buildPythonApplication {
           pname = "saltus";
-          version = "0.2.1";
+          version = "0.3.0";
           format = "pyproject";
           src = ./.;
 
@@ -24,7 +24,6 @@
           buildInputs = [
             pkgs.qt6.qtbase
             pkgs.qt6.qtwayland
-            pkgs.qt6.qtmultimedia # sounds (QSoundEffect)
             pkgs.qt6.qtsvg # the app icon and the theme art
             pkgs.xcb-util-cursor
           ];
@@ -47,6 +46,7 @@
           # wrapQtApp explicitly: the hook doesn't reliably wrap Python entry-point scripts.
           dontWrapQtApps = true;
           postFixup = ''
+            # pw-play (pipewire) makes the sound; paplay is the fallback
             wrapQtApp "$out/bin/saltus" \
               --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.pipewire pkgs.pulseaudio ]}
           '';
@@ -74,10 +74,10 @@
           default = pkgs.mkShell {
             packages = [
               (pkgs.python3.withPackages (ps: [ ps.pyside6 ps.pytest ]))
-              pkgs.qt6.qtbase pkgs.qt6.qtwayland pkgs.qt6.qtmultimedia
+              pkgs.qt6.qtbase pkgs.qt6.qtwayland pkgs.pipewire
             ];
             shellHook = ''
-              export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/lib/qt-6/plugins:${pkgs.qt6.qtwayland}/lib/qt-6/plugins:${pkgs.qt6.qtmultimedia}/lib/qt-6/plugins''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+              export QT_PLUGIN_PATH="${pkgs.qt6.qtbase}/lib/qt-6/plugins:${pkgs.qt6.qtwayland}/lib/qt-6/plugins''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
             '';
           };
         });

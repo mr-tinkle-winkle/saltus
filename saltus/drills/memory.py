@@ -16,6 +16,7 @@ class NBack(Drill):
     keys = "A = same place    L = same letter"
     unit, blocks, climbable, sprintable, start_level, needs_sound = "back", True, False, False, 6, True
     par = 1
+    own_sounds = True
 
     @classmethod
     def value(cls, level):
@@ -80,6 +81,8 @@ class NBack(Drill):
         self.ok, self.note, self._hold = acc >= .65, "", 2.2
         self.summary = f"{acc:.0%}"
         self.go("feedback")
+        if self.ctx.sound:
+            self.ctx.sound.play("right" if self.ok else "wrong")
 
     def _next(self):
         # blocks don't stop half-way: only start another if most of it fits
@@ -88,13 +91,18 @@ class NBack(Drill):
             return
         super()._next()
 
+    def _say(self, s):
+        if not self.said[s] and self.ctx.sound:
+            self.ctx.sound.play(("right" if self.is_match(s) else "wrong") if self.ctx.teach else "tap")
+        self.said[s] = True
+
     def key(self, k, text):
         if self.phase == "stim" and k in (Qt.Key_A, Qt.Key_L, Qt.Key_Left, Qt.Key_Right):
-            self.said[0 if k in (Qt.Key_A, Qt.Key_Left) else 1] = True
+            self._say(0 if k in (Qt.Key_A, Qt.Key_Left) else 1)
 
     def click(self, x, y):
         if self.phase == "stim" and y > self.size[1] * .78:
-            self.said[0 if x < self.size[0] / 2 else 1] = True
+            self._say(0 if x < self.size[0] / 2 else 1)
 
     def draw(self, p, w, h):
         u = min(w, h) / 1000
@@ -105,7 +113,7 @@ class NBack(Drill):
             r = QRectF(ox + i % 3 * s + 6 * u, oy + i // 3 * s + 6 * u, s - 12 * u, s - 12 * u)
             lit = on and self.seq[0][self.i] == i
             panel(p, r, T().text() if lit else T().surface(), T().border())
-            if lit and not (self.ctx.sound and self.ctx.sound.on):     # sound off: read the letter instead
+            if lit and (self.ctx.extra.get("letters") or not (self.ctx.sound and self.ctx.sound.audible)):     # no sound: read it instead
                 label(p, r, LETTERS[self.seq[1][self.i]], 90 * u, True, T().window())
         label(p, QRectF(0, oy - 80 * u, w, 60 * u), f"{self.back}-back", 38 * u, True)
         for s_, (t, x) in enumerate((("A   same place", w / 2 - 290 * u), ("L   same letter", w / 2 + 20 * u))):

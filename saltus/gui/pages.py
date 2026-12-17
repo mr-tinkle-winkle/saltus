@@ -8,6 +8,7 @@ from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
+from .. import __version__
 from .. import challenges as ch
 from .. import qt_ui_kit as kit
 from .. import training as tr
@@ -645,11 +646,23 @@ class SettingsPage(Page):
         g = group("Sound")
         check(g, "Sound", "sound", True, win.sound.refresh)
         check(g, "Right and wrong sounds", "sound_feedback", True, win.sound.refresh)
+        check(g, "Button and menu sounds", "sound_ui", True, win.sound.refresh)
+        self.set_ = kit.CustomComboBox()
+        for i, n in [("match", "Match the theme")] + [(c.id, c.name) for c in sk.all_skins().values()]:
+            self.set_.addItem(n, i)
+        self.set_.setCurrentIndex(max(0, self.set_.findData(s.get("sound_set", "match"))))
+        self.set_.setMinimumWidth(190)
+        self.set_.currentIndexChanged.connect(lambda *_: (s.set("sound_set", self.set_.currentData()), win.sound.refresh(), win.sound.cue("right")))
+        field(g, "Sound set", self.set_)
         self.vol = kit.VolumeBar()
         self.vol.set_value(int(s.get("volume", 70)))
         self.vol.value_changed.connect(lambda v: (s.set("volume", v), win.sound.refresh()))
         self.vol.setFixedSize(320, 40)
-        g.lay.addLayout(row(self.vol, Button("Test", lambda: win.sound.letter("K"), 13, height=34), None))
+        g.lay.addLayout(row(self.vol, Button("Test", lambda: win.sound.letter("K"), 13, height=34, sound=None), None))
+        self.heard = text(win.sound.describe(), 13, faded=True)
+        g.add(self.heard)
+        win.sound.changed.connect(self._sound_status)
+        check(g, "Show the letters in dual n-back too", "nback_letters", False)
         g = group("Training")
         check(g, "Explain mistakes", "explain", True)
         g.add(text("Drills that Go, sessions and the gauntlet can pick:", 14))
@@ -677,7 +690,11 @@ class SettingsPage(Page):
         g.add(text("Drills look the same in every theme, so your scores stay comparable.", 13, faded=True))
         g = group("Your data")
         g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
+        self.lay.addWidget(text(f"Saltus {__version__}", 12, faded=True))
         self.lay.addStretch(1)
+
+    def _sound_status(self):
+        self.heard.setText(self.win.sound.describe())
 
     @staticmethod
     def _labelled(name):
@@ -687,6 +704,7 @@ class SettingsPage(Page):
 
     def refresh(self):
         hz = self.win.stage.screen_hz()
+        self._sound_status()
         self.hz.setText(f"This screen: {hz:.0f} Hz, so one frame is {1000 / hz:.1f} ms. PRs are kept separately for each device name.")
 
     def save_names(self):

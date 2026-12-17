@@ -134,6 +134,8 @@ class StopSignal(Drill):
         self.correct += ok
         self.ok, self.note, self._hold = ok, "", .12 if ok else .35
         self.go("feedback")
+        if self.ctx.sound:
+            self.ctx.sound.play("right" if ok else "wrong")
 
     def key(self, k, text):
         if self.phase == "arrow" and k in (Qt.Key_Left, Qt.Key_Right):

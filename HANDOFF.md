@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.2.1, with themes and Rest.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.0: sound through pw-play, and interface sounds for every theme.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -61,9 +61,12 @@ has enough contrast, and that it draws with no history and with a lot.
 - The rule switch drill always shows what left and right mean. It used to hide them from level 26, which he read as a bug.
 - If a change makes a drill's challenge scores incomparable, raise its `rev`, which renames its sprint and climb. The
   gauntlet id is separate.
-- A clip can only play once Qt has loaded it, so `Sound._go` waits. The rhythm is loaded during its ready phase and starts
-  with 0.3 s of silence (`Rhythm.LEAD`), since a sleeping PipeWire sink can swallow the start.
-- Sounds end with 0.12 s of silence: Qt held the last few ms back and played them as a tick before the next clip.
+- **Don't use Qt's audio classes.** QSoundEffect was silent on his machine in 0.1-0.2, though it played in the sandbox through
+  both PulseAudio and PipeWire 1.6.12. Jeeves and Afterglow use pw-play, so `saltus/mixer.py` does too: its own process
+  (drawing can't make it stutter), one open stream, 20-30 ms from command to sound. It needs `--raw`.
+- `sounds.cue(name)` is the only call the interface makes. Sets are in `sounds/ui/<theme>`, made and levelled by
+  `tools/make_ui_sounds.py`. Pitch and rhythm play the same neutral sounds in every theme.
+- If sound fails, `Sound.audible` goes False: n-back shows its letters, and Go stops picking the pitch drill.
 - The GL canvas is created once with the window. Adding a GL widget later makes Qt rebuild the window.
 - Friend files are untrusted input: `_clean_run` checks every field. They never touch the local database unless the
   player links a file as their own other computer.
@@ -71,9 +74,10 @@ has enough contrast, and that it draws with no history and with a lot.
 ## Checked, and not
 - Checked: full test suite; every page and drill by screenshot; a real OpenGL window (software rendered); click
   timing and seamless loops from recorded audio; the package and the NixOS module *evaluate* against nixpkgs of 2026-12-16 with the
-  exact block from his config.
-- He reported rhythm memory as silent in 0.2. It was audible but faint in the sandbox, so the cause on his machine is a guess.
-- **Not checked:** an actual `nix build` (the binary cache wasn't reachable), and anything on real hardware: Wayland, the
+  exact block from his config; n-back, rhythm, pitch and Rest recorded through a real PipeWire 1.6.12, on X11 and headless Wayland (Weston);
+  every button on every page pressed in every theme.
+- `saltus --sound-test` says a letter and reports what played it. Ask for its output if he has no sound.
+- **Not checked:** an actual `nix build` (the binary cache wasn't reachable), and anything on his hardware: KDE, the
   500 Hz monitor, Syncthing between two machines. Drawing a frame costs about 0.3 ms of Python, so 500 Hz should
   fit, but look at "Flash, measured" after a field of view run.
 

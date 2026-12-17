@@ -16,6 +16,7 @@ from .. import training as tr
 from ..drills import CHECK, DRILLS, TRAINING
 from ..drills.base import Ctx, Options, T, dim, dressed, label, panel
 from . import skin as sk
+from .sounds import silent
 
 
 class _Canvas:
@@ -114,7 +115,7 @@ class Plan:
 
 def usable(store) -> list[str]:
     off = set(store.get("drills_off", []))
-    mute = not store.get("sound", True)
+    mute = not store.get("sound", True) or silent()
     got = [d.id for d in TRAINING if d.id not in off and not (mute and d.id == "pitch")]
     return got or [d.id for d in TRAINING]
 
@@ -323,7 +324,6 @@ class Stage(QWidget):
         self.plan, self.retry = plan, retry
         self.offset = 0.0
         self.sound.refresh()
-        self.sound.preload()
         self._next_leg()
         self.setFocus()
 
@@ -342,10 +342,11 @@ class Stage(QWidget):
         content = self.store if not (self.plan.strict and getattr(self.plan, "mode", "") == "daily") else None
         self.swaps = []
         self.drill = d(Ctx(level=l.level, seconds=l.seconds, adaptive=l.adaptive, climb=l.climb, seed=l.seed, hz=self.screen_hz(), sound=self.sound,
-                           store=content, teach=not self.plan.strict and self.store.get("explain", True), hunting=l.adaptive and self.new_to_you))
+                           store=content, teach=not self.plan.strict and self.store.get("explain", True), hunting=l.adaptive and self.new_to_you, extra={"letters": self.store.get("nback_letters", False)}))
         self._enter("card")
 
     def _begin(self) -> None:
+        self.sound.cue("on")
         self.drill.begin(self.now)
         self._enter("run")
 
@@ -478,8 +479,9 @@ class Stage(QWidget):
             extra = f"Starting from {d.fmt(d.value(l.level))}" if l.adaptive and not d.blocks and not self.new_to_you else ""
             if d.id == "ufov" and not extra:
                 extra = f"Your screen can flash for {1000 / self.screen_hz():.1f} ms at the shortest ({self.screen_hz():.0f} Hz)"
-            if d.needs_sound and not self.sound.on:
-                extra = "Sound is off, so the letters are shown instead" if d.id == "nback" else "Sound is off. Follow the flashing circle instead" if d.id == "rhythm" else "This one needs sound. Turn it on in Settings."
+            if d.needs_sound and not self.sound.audible:
+                why = "Sound is off" if self.sound.status.startswith("on") or not self.sound.on else "Sound isn't working (see Settings)"
+                extra = why + (", so the letters are shown instead" if d.id == "nback" else ". Follow the flashing circle instead" if d.id == "rhythm" else ", and this one needs it")
             label(p, QRectF(0, h * .81, w, 40 * u), extra, 21 * u, color=dim())
 
     def _draw_paused(self, p, w, h, u) -> None:
@@ -519,12 +521,14 @@ class Stage(QWidget):
         if i is None:
             return
         if self.state == "paused":
+            self.sound.cue("back" if i else "on")
             if i == 0:
                 self._resume()
             else:
                 self.leave()
         elif self.state == "summary":
             act = self.actions[i]
+            self.sound.cue({"next": "page", "done": "back"}.get(act, "tap"))
             if act == "next":
                 self._move_on()
             elif act == "again" and self.retry:
@@ -542,6 +546,7 @@ class Stage(QWidget):
         if self.state != "run":
             return
         self.buttons = Options(["Carry on", "Leave"], 2)
+        self.sound.cue("off")
         self._enter("paused")
 
     def _resume(self) -> None:
@@ -552,11 +557,19 @@ class Stage(QWidget):
                 self.drill._next()                     # a fresh question, not one you could study while paused
         self._enter("run")
 
+    def _act(self, fn) -> None:
+        """Pass input to the drill, with a tick if it took it without that being an answer."""
+        d = self.drill
+        d.now = self.now
+        was = d.mark()
+        fn()
+        if not d.own_sounds and d.n == was[0] and d.mark() != was:
+            self.sound.cue("tap")
+
     def on_mouse(self, x, y) -> None:
         self.mouse = QPointF(x, y)
         if self.state == "run":
-            self.drill.now = self.now
-            self.drill.mouse_press(x, y)
+            self._act(lambda: self.drill.mouse_press(x, y))
         elif self.state == "card":
             if self.clock() - self.since > .25 and not (self.plan.auto and not self.new_to_you):
                 self._begin()
@@ -579,14 +592,14 @@ class Stage(QWidget):
             if k == Qt.Key_Escape:
                 self.pause()
             else:
-                self.drill.now = self.now
-                self.drill.press(k, e.text())
+                self._act(lambda: self.drill.press(k, e.text()))
         elif self.state == "card":
             if k == Qt.Key_Escape:
                 if self.plan.done and not self.plan.strict:
                     self.drill = None
                     self._finish()
                 else:
+                    self.sound.cue("back")
                     self.leave()
             elif k in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) and self.clock() - self.since > .2:
                 self._begin()
@@ -594,6 +607,7 @@ class Stage(QWidget):
             self._choose(0 if k in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) else 1 if k == Qt.Key_Escape else self.buttons.key(k))
         elif self.state == "summary":
             if k == Qt.Key_Escape:
+                self.sound.cue("back")
                 self.leave()
             elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
                 if self.clock() - self.since > .4:              # not the tap that ended the drill

@@ -13,6 +13,7 @@ from .. import challenges as ch
 from .. import training as tr
 from ..drills import DRILLS, GROUPS, TRAINING
 from . import skin as sk
+from .sounds import cue
 from .skin import H, PAGES, W, Ext, Hot, ease
 
 SHORT = {"ufov": "Field of view", "mot": "Tracking", "nback": "N-back", "span": "Complex span", "switch": "Rule switch", "stop": "Stop signal", "stroop": "Color clash",
@@ -358,6 +359,7 @@ class Shell(QWidget):
     def choose(self, i: str) -> None:
         if self.t_go is not None:
             return
+        cue("page" if i.startswith("page:") else "go" if i == "go" else "tap")
         if i.startswith("page:"):
             self.want.emit(int(i[5:]))
         elif i == "reroll":
@@ -367,7 +369,7 @@ class Shell(QWidget):
         elif i in ("session", "mixed"):
             m = QMenu(self)
             for label, code in (("5 minutes", "5"), ("15 minutes", "15"), ("Open-ended", "open")):
-                m.addAction(label).triggered.connect(lambda _=False, c=code: self.act.emit(f"{'s' if i == 'session' else 'g'}{c}"))
+                m.addAction(label).triggered.connect(lambda _=False, c=code: cue("tap") or self.act.emit(f"{'s' if i == 'session' else 'g'}{c}"))
             m.popup(QCursor.pos() if self.over_id else self.mapToGlobal(self.to_px(next(h.r for h in self.items() if h.id == i)).center()))
             self.menu = m
         elif i == "go" and self.moving:

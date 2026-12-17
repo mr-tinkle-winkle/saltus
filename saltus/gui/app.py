@@ -20,7 +20,7 @@ from . import skin as sk
 from .parts import set_moving
 from .shell import Shell
 from .sitter import Sitter
-from .sounds import Sound
+from .sounds import LETTER_DIR, Sound
 from .stage import Fixed, Practice, Stage
 
 PAGES = [("Train", P.TrainPage), ("Drills", P.DrillsPage), ("Challenges", P.ChallengesPage), ("Progress", P.ProgressPage),
@@ -44,6 +44,7 @@ class Window(QMainWindow):
         self.friends = Friends(store)
         self.sound = Sound(store, self)
         self.setWindowTitle("Saltus")
+        QApplication.instance().applicationStateChanged.connect(lambda st: self.sound.awake(st == Qt.ApplicationActive))
         self.setMinimumSize(1080, 715)
         self.resize(1240, 820)
         self.outer = QStackedWidget()
@@ -98,6 +99,10 @@ class Window(QMainWindow):
             self.made[i].setFont(sk.current().font(14))
             for w in self.made[i].findChildren(kit.CustomComboBox) + self.made[i].findChildren(kit.CustomCheckBox) + self.made[i].findChildren(kit.CustomLineEdit):
                 w.setFont(sk.current().font(13))
+            for w in self.made[i].findChildren(kit.CustomCheckBox):
+                w.toggled.connect(lambda on: self.sound.cue("on" if on else "off"))
+            for w in self.made[i].findChildren(kit.CustomComboBox):
+                w.activated.connect(lambda *_: self.sound.cue("tap"))
         self.made[i].refresh()
         self.home.show_page(i, self.made[i], animate)
 
@@ -114,7 +119,7 @@ class Window(QMainWindow):
         load_theme(self.store)
         kit.apply_palette()
         # later: the click that got us here is still being handled by a widget that's about to go
-        QTimer.singleShot(0, lambda: self.build("Settings"))
+        QTimer.singleShot(0, lambda: (self.build("Settings"), self.sound.cue("go")))
 
     def apply_motion(self) -> None:
         set_moving(self.store.get("animations", True))
@@ -211,12 +216,28 @@ class Window(QMainWindow):
         super().closeEvent(e)
 
 
+def sound_test() -> int:
+    """Says one letter and reports what played it, for when there's no sound."""
+    from PySide6.QtCore import QCoreApplication
+    app = QCoreApplication([])
+    snd = Sound(Store())
+    QTimer.singleShot(1200, lambda: (snd._send("play", str(LETTER_DIR / "K.wav"), .7), print("Playing the letter K.")))
+    QTimer.singleShot(3000, app.quit)
+    app.exec()
+    print(snd.describe(), f"(volume {snd.volume:.0%}, sound {'on' if snd.on else 'off'} in Settings)")
+    ok = snd.status.startswith("on ")
+    snd.close()
+    return 0 if ok else 1
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     if "--version" in argv:
         from .. import __version__
         print("saltus", __version__)
         return 0
+    if "--sound-test" in argv:
+        return sound_test()
     QApplication.setApplicationName("saltus")
     QApplication.setDesktopFileName("saltus")
     app = QApplication(argv)
