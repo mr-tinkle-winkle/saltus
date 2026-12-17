@@ -193,3 +193,51 @@ def test_no_unscoped_stylesheets(win):
     for w in win.findChildren(QWidget):
         ss = w.styleSheet().strip()
         assert not ss or "{" in ss, (w, ss)
+
+
+def test_move_on_is_the_main_choice(win):
+    win.stage.clock = Clock(30)
+    win.run(lambda: Practice(win.store, 90, only="switch"))
+    mash(win, "summary")
+    st = win.stage
+    assert st.actions == ["next", "again", "done"] and st.up_next[0] != "switch"
+    nxt = st.up_next[0]
+    QTest.qWait(60)
+    QTest.keyClick(st, Qt.Key_Space)
+    assert st.state == "card" and st.leg.drill == nxt
+    mash(win, "summary")
+    QTest.qWait(60)
+    st._choose(st.actions.index("again"))                    # redoes the one you just did, not the first
+    assert st.leg.drill == nxt
+    st.leave()
+    # a whole session ends with Done first, and a way to redo it
+    win.run(lambda: Practice(win.store, 60))
+    mash(win, "summary")
+    assert st.actions == ["done", "again", "cool"]
+    QTest.qWait(60)
+    QTest.keyClick(st, Qt.Key_Return)
+    assert win.outer.currentWidget() is win.home
+
+
+def test_full_screen_lasts_until_you_leave_it(win):
+    win.store.set("fullscreen", True)
+    win.run(lambda: Practice(win.store, 90, only="switch"))
+    assert win.isFullScreen()
+    win.stage.leave()
+    assert win.isFullScreen() and win.outer.currentWidget() is win.home
+    win.cool_down()
+    win.sitter.leave()
+    assert win.isFullScreen()
+    QTest.keyClick(win.home, Qt.Key_Escape)
+    assert not win.isFullScreen()
+
+
+def test_again_after_go_repeats_that_drill(win):
+    win.stage.clock = Clock(30)
+    for _ in range(3):
+        win.run(lambda: Practice(win.store, 0))
+        mash(win, "summary")
+        did = win.stage.plan.done[-1][0].drill
+        win.stage._choose(1)
+        assert win.stage.state == "card" and win.stage.leg.drill == did
+        win.stage.leave()

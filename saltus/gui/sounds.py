@@ -35,7 +35,7 @@ def _seq(notes, step, dur, amp, decay):
     return out
 
 
-CLICK = lambda: tone(1100, .05, .5, .012)        # noqa: E731
+CLICK = lambda: tone(740, .15, .85, .04, (1.0, .45, .2))        # noqa: E731  a wood block: long and loud enough for any speaker
 FX = {"right": lambda: tone(880, .1, .13, .03), "wrong": lambda: tone(196, .16, .2, .06), "tap": CLICK,
       "done": lambda: _seq([659, 988], .09, .5, .14, .14), "pr": lambda: _seq([659, 831, 988, 1319], .09, .7, .14, .18)}
 
@@ -79,16 +79,32 @@ class Sound(QObject):
         if not self.on or self.volume <= 0:
             return
         if self._cls is None:
-            if self._cli:
-                subprocess.Popen([self._cli, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return
+            return self._outside(path)
         e = self._fx.get(key)
         if e is None:
             e = self._cls(self)
             e.setSource(QUrl.fromLocalFile(str(path)))
             self._fx[key] = e
+        self._go(e, path)
+
+    def _go(self, e, path) -> None:
+        """Play once the clip has loaded, and by another route if Qt can't play it at all."""
+        st = self._cls.Status
         e.setVolume(self.volume)
-        e.play()
+        if e.status() == st.Ready:
+            e.play()
+        elif e.status() == st.Error:
+            self._outside(path)
+        else:
+            def loaded():
+                if e.status() in (st.Ready, st.Error):
+                    e.statusChanged.disconnect(loaded)
+                    self._go(e, path)
+            e.statusChanged.connect(loaded)
+
+    def _outside(self, path) -> None:
+        if self._cli:
+            subprocess.Popen([self._cli, str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def preload(self) -> None:
         """Load the clips that must start instantly."""
@@ -151,10 +167,24 @@ class Sound(QObject):
     def tone(self, f: float, dur: float) -> None:
         self._once(tone(f, dur, .35))
 
-    def clicks(self, times) -> None:
+    def ready_clicks(self, times) -> None:
+        """Render a rhythm and start loading it, so ``play_clicks`` can begin on the dot."""
         c = CLICK()
-        out = [0.0] * int((max(times) + .2) * RATE)
+        out = [0.0] * int((max(times) + .3) * RATE)
         for t in times:
             for j, v in enumerate(c):
                 out[int(t * RATE) + j] += v
-        self._once(out)
+        self._n = (self._n + 1) % 6
+        key = f"beat{self._n}"
+        old = self._fx.pop(key, None)
+        if old is not None:
+            old.stop()
+            old.deleteLater()
+        (self.dir / f"{key}.wav").unlink(missing_ok=True)
+        self._beat = (key, self._write(key, out))
+        if self._cls is not None:
+            e = self._fx[key] = self._cls(self)
+            e.setSource(QUrl.fromLocalFile(str(self._beat[1])))
+
+    def play_clicks(self) -> None:
+        self._start(*self._beat)

@@ -13,7 +13,7 @@ class RuleSwitch(Drill):
     blurb = "Change how you sort without slowing down."
     how = ["Sort each shape left or right, using the rule written above it.", "The rule keeps changing. Read it every time."]
     keys = "← →"
-    unit, lower_better, par, start_level = "ms", True, 45, 10
+    unit, lower_better, par, start_level, rev = "ms", True, 45, 10, 2
     RULES = {"SHAPE": ("circle", "square"), "FILL": ("solid", "hollow"), "SIZE": ("small", "big"), "COUNT": ("one", "two")}
 
     @classmethod
@@ -65,10 +65,9 @@ class RuleSwitch(Drill):
             x = w / 2 + (i - (n - 1) / 2) * 260 * u
             draw_shape(p, "square" if c["SHAPE"] else "circle", QPointF(x, h * .48), r, not c["FILL"], width=9 * u)
         wrong = self.phase == "feedback" and not self.ok
-        if self.level < 26 or wrong:
-            a, b = self.RULES[self.rule]
-            for t, x, hit in ((f"←  {a}", w / 2 - 330 * u, not c[self.rule]), (f"{b}  →", w / 2 + 110 * u, c[self.rule])):
-                label(p, QRectF(x, h * .74, 220 * u, 50 * u), t, 28 * u, wrong and hit, T().text() if wrong and hit else dim())
+        a, b = self.RULES[self.rule]
+        for t, x, hit in ((f"←  {a}", w / 2 - 330 * u, not c[self.rule]), (f"{b}  →", w / 2 + 110 * u, c[self.rule])):
+            label(p, QRectF(x, h * .74, 220 * u, 50 * u), t, 28 * u, wrong and hit, T().text() if wrong and hit else dim(.75))
 
     def draw_feedback(self, p, w, h):
         if not self.ok:

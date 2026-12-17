@@ -641,7 +641,7 @@ class SettingsPage(Page):
         field(g, "Name", self.device)
         self.hz = text("", 13, faded=True)
         g.add(self.hz)
-        check(g, "Full screen while training", "fullscreen", True)
+        check(g, "Go full screen to train (Esc or F11 goes back to a window)", "fullscreen", True)
         g = group("Sound")
         check(g, "Sound", "sound", True, win.sound.refresh)
         check(g, "Right and wrong sounds", "sound_feedback", True, win.sound.refresh)

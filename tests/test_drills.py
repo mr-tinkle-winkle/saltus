@@ -225,3 +225,36 @@ def test_relational_answers_by_brute_force():
                 x, y = e[m[1]], e[m[2]]
                 seen.add(x > y if up else x < y)
         assert {True: "Yes", False: "No"}.get(seen.copy().pop()) == ans if len(seen) == 1 else ans == "Can't tell", (facts, q, ans)
+
+
+def test_rule_switch_always_shows_which_side_is_which(app, monkeypatch):
+    import saltus.drills.control as control
+    said = []
+    monkeypatch.setattr(control, "label", lambda p, r, s, *a, **k: said.append(s))
+    for lv in (0, 25, 26, 27, 60, 150):
+        d = make(DRILLS["switch"], level=lv)
+        d.begin(0.0)
+        d.tick(1.0)
+        assert d.phase == "ask"
+        said.clear()
+        im = QImage(600, 400, QImage.Format_ARGB32)
+        p = QPainter(im)
+        d.paint(p, 600, 400)
+        p.end()
+        a, b = d.RULES[d.rule]
+        assert d.rule in said and any(a in s for s in said) and any(b in s for s in said), lv
+
+
+def test_rhythm_is_loaded_before_it_starts(app):
+    calls = []
+
+    class Fake:
+        on = True
+        def ready_clicks(self, t): calls.append(("ready", t))
+        def play_clicks(self): calls.append(("play",))
+        def play(self, n): calls.append((n,))
+    d = make(DRILLS["rhythm"], level=10, sound=Fake())
+    d.begin(0.0)
+    assert calls[0][0] == "ready" and min(calls[0][1]) >= .25 and len(calls) == 1
+    d.tick(1.0)
+    assert calls[1] == ("play",)

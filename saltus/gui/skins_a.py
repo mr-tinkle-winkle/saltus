@@ -25,7 +25,7 @@ class Golgi(Skin):
     id, name, trans, radius, heavy = "golgi", "Golgi", "fade", 16, False
     blurb = "Stained brain cells, like the first drawings of the brain. Branches thicken as you train."
     display, body = ("IM FELL English", 1.12, False), ("IM FELL English", 1.2, False)
-    words = {"start": "Space to fire", "pr": "A new connection.", "done": "Rest the cell", "again": "Fire again", "go": "Go"}
+    words = {"start": "Space to fire", "pr": "A new connection.", "done": "Stop here", "again": "Fire again", "go": "Go"}
     variants = [("Stained", dict(window="#e2ab45", base="#eabb5f", surface="#f0cf86", accent="#d99b33", secondary="#c4831f", border="#7a4a12", outline="#1a0f06", text="#1a0f06",
                                  danger="#9c1c12", ink="#1a0f06", glow="#fff3cf", speck="#7a4a12")),
                 ("Inverted", dict(window="#170e07", base="#21150b", surface="#2c1c0f", accent="#432b15", secondary="#6a431d", border="#8a5a26", outline="#f0cf86", text="#f6dfa8",
@@ -176,7 +176,7 @@ class StripChart(Skin):
     id, name, trans, radius = "strip", "Strip chart", "scroll", 6
     blurb = "An EEG recorder. Each skill is a channel, and the trace is your real history."
     display, body = ("B612 Mono", .93, True), ("B612 Mono", .92, False)
-    words = {"start": "Space to start recording", "pr": "Red pen: a new PR.", "done": "Stop the chart", "again": "Run it again", "go": "GO"}
+    words = {"start": "Space to start recording", "pr": "Red pen: a new PR.", "done": "Stop chart", "again": "Run it again", "go": "GO"}
     variants = [("Paper", dict(window="#f5f3e6", base="#f5f3e6", surface="#fbfaf1", accent="#cfdccb", secondary="#a9c0a8", border="#54705f", outline="#16263c", text="#16263c", danger="#b5271a",
                                grid="#8fb09a", pen="#16263c", red="#b5271a", body="#2c3833", lite="#e6ece4")),
                 ("Phosphor", dict(window="#04120b", base="#04120b", surface="#082016", accent="#0f3524", secondary="#17563a", border="#2a8a5c", outline="#7dffb8", text="#8dffc2", danger="#ff9a5c",

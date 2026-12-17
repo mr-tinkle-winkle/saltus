@@ -4,7 +4,7 @@ import datetime as dt
 import signal
 import sys
 
-from PySide6.QtCore import QFileSystemWatcher, QTimer
+from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 
@@ -59,7 +59,6 @@ class Window(QMainWindow):
         self.outer.addWidget(self.stage)
         self.outer.addWidget(self.sitter)
         self.home: "Shell | None" = None
-        self.was_full = False
         self.build()
         QShortcut(QKeySequence("F11"), self, activated=self.toggle_full)
         QShortcut(QKeySequence.Quit, self, activated=self.close)
@@ -144,8 +143,7 @@ class Window(QMainWindow):
 
     # ---- training and resting
     def _enter(self, w: QWidget) -> None:
-        self.was_full = self.isFullScreen()
-        if self.store.get("fullscreen", True) and not self.was_full:
+        if self.store.get("fullscreen", True) and not self.isFullScreen():
             self.showFullScreen()
         self.outer.setCurrentWidget(w)
 
@@ -161,14 +159,18 @@ class Window(QMainWindow):
         self.sit(REST["breathe"], 1, straight_in=True)
 
     def _stage_closed(self) -> None:
-        self.outer.setCurrentWidget(self.home)
-        if self.isFullScreen() and not self.was_full:
-            self.showNormal()
+        self.outer.setCurrentWidget(self.home)           # still full screen: the next drill is a click away
         if self.home.scene:
             self.home.refresh_scene()
             self.home.setFocus()
         elif self.page:
             self.page.refresh()
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key_Escape and self.isFullScreen() and self.outer.currentWidget() is self.home:
+            self.showNormal()
+        else:
+            super().keyPressEvent(e)
 
     def toggle_full(self) -> None:
         self.showNormal() if self.isFullScreen() else self.showFullScreen()

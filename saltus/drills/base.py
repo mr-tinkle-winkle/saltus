@@ -48,6 +48,7 @@ class Drill:
     needs_sound = False
     climbable = True
     sprintable = True
+    rev = 1                         # goes up when a change makes old challenge scores incomparable
     tested = False                  # True: transfer check only, never trainable
 
     def __init__(self, ctx: Ctx):

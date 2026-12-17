@@ -196,6 +196,8 @@ class Rhythm(Reproduce):
     blurb = "Catch a pattern by ear and tap it straight back."
     how = ["Listen to the taps. The circle flashes along.", "Tap the same rhythm back on space.", "Only the gaps between taps count, so start whenever you like."]
     keys = "tap space"
+    LEAD = .3                       # silence before the first tap, so a sleeping sound card doesn't swallow it
+    needs_sound = True
     unit, base, rate = "ms", 150.0, .974
 
     @classmethod
@@ -213,14 +215,16 @@ class Rhythm(Reproduce):
         for g in gaps:
             self.times.append(self.times[-1] + g * unit)
         self.taps: list[float] = []
+        if self.ctx.sound:
+            self.ctx.sound.ready_clicks([t + self.LEAD for t in self.times])
         self.go("ready")
 
     def step(self):
         if self.phase == "ready" and self.since >= .8:
             self.go("listen")
             if self.ctx.sound:
-                self.ctx.sound.clicks([t + .05 for t in self.times])
-        elif self.phase == "listen" and self.since >= self.times[-1] + .7:
+                self.ctx.sound.play_clicks()
+        elif self.phase == "listen" and self.since >= self.times[-1] + self.LEAD + .6:
             self.go("tap")
         elif self.phase == "tap" and self.taps and self.now - self.taps[-1] > 2.5:
             self.judge(999, "Too few taps")
@@ -247,7 +251,7 @@ class Rhythm(Reproduce):
 
     def draw(self, p, w, h):
         u, c = min(w, h) / 1000, QPointF(w / 2, h * .4)
-        on = self.phase == "listen" and any(0 <= self.since - t - .05 < .09 for t in self.times) or \
+        on = self.phase == "listen" and any(0 <= self.since - t - self.LEAD < .12 for t in self.times) or \
             self.phase == "tap" and self.taps and self.now - self.taps[-1] < .09
         draw_shape(p, "circle", c, 105 * u, on, T().text() if on else T().border(), 3 * u)
         if self.phase in ("listen", "ready", "tap"):

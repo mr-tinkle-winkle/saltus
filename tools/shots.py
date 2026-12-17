@@ -89,6 +89,14 @@ def main():
         w.run(lambda: Practice(s, 90, only="ufov"))
         QTest.qWait(60)
         w.stage.grab().save(f"{tag}-card.png")
+        w.stage._begin()
+        for i in range(24):
+            w.stage.drill.n += 1
+            w.stage.drill.correct += i % 5 > 0
+        w.stage.plan.after(w.stage.leg, {**w.stage.drill.result(), "next_level": 36}, 500.0)
+        w.stage._finish()
+        QTest.qWait(120)
+        w.stage.grab().save(f"{tag}-summary.png")
         w.stage.leave()
         w.sit(REST["breathe"], 3)
         w.sitter._start()

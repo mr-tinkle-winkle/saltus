@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-16: 0.2, with themes and Rest.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.2.1, with themes and Rest.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -56,6 +56,13 @@ has enough contrast, and that it draws with no history and with a lot.
   to the bank, because the least-used-first choice depends on your history.
 - Mixed (gauntlet) runs come out lower. They have their own chart line and are never used for struggle.
 - `stop` measures stopping time (SSRT) over a run, so it has no per-trial level. `result()["level"]` may be None.
+- After one drill the main button (Space, Enter) is Move on, which goes straight to the next pick. He asked for that.
+- The window stays full screen between drills. Only Esc on the home screen or F11 leaves it.
+- The rule switch drill always shows what left and right mean. It used to hide them from level 26, which he read as a bug.
+- If a change makes a drill's challenge scores incomparable, raise its `rev`, which renames its sprint and climb. The
+  gauntlet id is separate.
+- A clip can only play once Qt has loaded it, so `Sound._go` waits. The rhythm is loaded during its ready phase and starts
+  with 0.3 s of silence (`Rhythm.LEAD`), since a sleeping PipeWire sink can swallow the start.
 - Sounds end with 0.12 s of silence: Qt held the last few ms back and played them as a tick before the next clip.
 - The GL canvas is created once with the window. Adding a GL widget later makes Qt rebuild the window.
 - Friend files are untrusted input: `_clean_run` checks every field. They never touch the local database unless the
@@ -65,6 +72,7 @@ has enough contrast, and that it draws with no history and with a lot.
 - Checked: full test suite; every page and drill by screenshot; a real OpenGL window (software rendered); click
   timing and seamless loops from recorded audio; the package and the NixOS module *evaluate* against nixpkgs of 2026-12-16 with the
   exact block from his config.
+- He reported rhythm memory as silent in 0.2. It was audible but faint in the sandbox, so the cause on his machine is a guess.
 - **Not checked:** an actual `nix build` (the binary cache wasn't reachable), and anything on real hardware: Wayland, the
   500 Hz monitor, Syncthing between two machines. Drawing a frame costs about 0.3 ms of Python, so 500 Hz should
   fit, but look at "Flash, measured" after a field of view run.

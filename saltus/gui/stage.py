@@ -85,6 +85,7 @@ class Leg:
 
 
 class Plan:
+    single = False                    # one drill: offer the next one
     cool = False                      # offer a cool-down afterwards
     """What to run, one leg at a time.  ``after`` sees each finished leg and returns extra summary lines."""
     title = ""
@@ -126,6 +127,7 @@ class Practice(Plan):
         self.total, self.mixed, self.only, self.first, self.rng = seconds, mixed, only, first, rng or random.Random()
         self.auto = mixed
         self.cool = only is None and seconds != 0
+        self.single = only is not None or seconds == 0
         self.title = "Adaptive gauntlet" if mixed else DRILLS[only].name if only else "Session" if seconds != 0 else "Go"
         self.spent = 0.0
         self.last = None
@@ -359,13 +361,30 @@ class Stage(QWidget):
         self.drill = None
         self.info = self.plan.summary()
         self.third = "Copy result" if getattr(self.plan, "mode", "") == "daily" else "Cool down" if self.plan.cool else None
-        w = sk.current().word
-        names = [w("again"), w("done")] + ([self.third] if self.third else [])
-        self.buttons = Options(names, len(names))
+        self._offer()
         self.copied = False
         self.sound.play("pr" if self.info.get("star") else "done")
         self._enter("summary")
         self.finished.emit(self.plan)
+
+    def _offer(self) -> None:
+        """The buttons under a result.  The first is the main one: Space and Enter press it."""
+        w, self.up_next = sk.current().word, None
+        acts = [("done", w("done")), ("again", w("again"))]
+        if self.plan.single:
+            last = self.plan.done[-1][0].drill
+            self.up_next = tr.pick(tr.drill_stats(self.store, usable(self.store)), last)
+            if self.plan.only is None:                  # after Go, Again means this drill, not another pick
+                self.retry = lambda: Practice(self.store, 0, first=(last, "again"))
+            acts = [("next", "Move on"), ("again", w("again")), ("done", w("done"))]
+        if self.third:
+            acts.append(("copy" if self.third == "Copy result" else "cool", self.third))
+        self.actions = [a for a, _ in acts]
+        self.buttons = Options([n for _, n in acts], len(acts))
+
+    def _move_on(self) -> None:
+        nxt = self.up_next
+        self.start(Practice(self.store, 0, first=nxt), lambda: Practice(self.store, 0, first=nxt))
 
     def leave(self) -> None:
         """Esc.  An unfinished practice run is kept if there's enough of it to mean something."""
@@ -460,7 +479,7 @@ class Stage(QWidget):
             if d.id == "ufov" and not extra:
                 extra = f"Your screen can flash for {1000 / self.screen_hz():.1f} ms at the shortest ({self.screen_hz():.0f} Hz)"
             if d.needs_sound and not self.sound.on:
-                extra = "Sound is off, so the letters are shown instead" if d.id == "nback" else "This one needs sound. Turn it on in Settings."
+                extra = "Sound is off, so the letters are shown instead" if d.id == "nback" else "Sound is off. Follow the flashing circle instead" if d.id == "rhythm" else "This one needs sound. Turn it on in Settings."
             label(p, QRectF(0, h * .81, w, 40 * u), extra, 21 * u, color=dim())
 
     def _draw_paused(self, p, w, h, u) -> None:
@@ -475,7 +494,7 @@ class Stage(QWidget):
         label(p, QRectF(0, h * .16, w, 130 * u), ("★ " if s.get("star") else "") + s["big"], 100 * u, True)
         label(p, QRectF(w * .05, h * .16 + 135 * u, w * .9, 46 * u), s["sub"], 27 * u)
         rows = s["rows"][-9:]
-        bw, rh = min(w * .86, 860 * u), min(52 * u, 400 * u / max(1, len(rows)))
+        bw, rh = min(w * .86, 860 * u), min(52 * u, 385 * u / max(1, len(rows)))
         for i, (a, b, c) in enumerate(rows):
             y = h * .4 + i * rh
             x = (w - bw) / 2
@@ -484,6 +503,8 @@ class Stage(QWidget):
             label(p, QRectF(x, y, bw * .42, rh), a, 24 * u, align=left, fit=True)
             label(p, QRectF(x + bw * .42, y, bw * .2, rh), b, 24 * u, True, align=right, fit=True)
             label(p, QRectF(x + bw * .65, y, bw * .35, rh), c, 20 * u, color=dim(.7), align=right, fit=True)
+        if self.up_next:
+            label(p, QRectF(0, h * .805, w, 40 * u), f"Next: {DRILLS[self.up_next[0]].name}, {self.up_next[1]}", 23 * u)
         bw = (300 if len(self.buttons.texts) == 2 else 270) * len(self.buttons.texts) * u
         self.buttons.draw(p, QRectF((w - bw) / 2, h * .86, bw, 72 * u), 25 * u, self.mouse)
         if self.copied:
@@ -503,12 +524,15 @@ class Stage(QWidget):
             else:
                 self.leave()
         elif self.state == "summary":
-            if i == 0 and self.retry:
+            act = self.actions[i]
+            if act == "next":
+                self._move_on()
+            elif act == "again" and self.retry:
                 self.start(self.retry(), self.retry)
-            elif i == 2 and self.third == "Cool down":
+            elif act == "cool":
                 self.leave()
                 self.cooldown.emit()
-            elif i == 2:
+            elif act == "copy":
                 QApplication.clipboard().setText(self.result_text())
                 self.copied = True
             else:
@@ -569,7 +593,13 @@ class Stage(QWidget):
         elif self.state == "paused":
             self._choose(0 if k in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter) else 1 if k == Qt.Key_Escape else self.buttons.key(k))
         elif self.state == "summary":
-            self._choose(1 if k in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.clock() - self.since > .4 else self.buttons.key(k))
+            if k == Qt.Key_Escape:
+                self.leave()
+            elif k in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+                if self.clock() - self.since > .4:              # not the tap that ended the drill
+                    self._choose(0)
+            else:
+                self._choose(self.buttons.key(k))
 
     def keyReleaseEvent(self, e) -> None:
         if self.state == "run" and not e.isAutoRepeat():

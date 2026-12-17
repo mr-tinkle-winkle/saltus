@@ -417,7 +417,7 @@ class Halma(Skin):
     id, name, trans, radius = "halma", "Halma", "turn", 0
     blurb = "A painted Greek vase. Halma is Greek for leap, which is what saltus means too."
     display, body = ("Cinzel", .94, True), ("Cinzel", .95, False)
-    words = {"start": "Space to leap", "pr": "A laurel: new PR.", "done": "Leave the contest", "again": "Leap again", "go": "GO"}
+    words = {"start": "Space to leap", "pr": "A laurel: new PR.", "done": "Step down", "again": "Leap again", "go": "GO"}
     variants = [("Red figure", dict(window="#16100c", base="#16100c", surface="#211812", accent="#3a2618", secondary="#5c3a22", border="#cf6a35", outline="#f0d9b0", text="#f0d9b0", danger="#ff8a70",
                                     ground="#16100c", fig="#cf6a35", lite="#ec8d55", disk="#cf6a35", man="#16100c", onfig="#16100c")),
                 ("Black figure", dict(window="#d98450", base="#d98450", surface="#e59a69", accent="#c8713d", secondary="#a9572a", border="#1a110b", outline="#1a110b", text="#1a110b", danger="#6b0f0a",
