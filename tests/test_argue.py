@@ -76,3 +76,24 @@ def test_dropped():
 def test_daily_is_the_same_for_everyone():
     a, b = (Bank(random.Random("x")).flaw(40).text for _ in range(2))
     assert a == b
+
+
+def test_every_fact_stands_on_its_own():
+    """The logic should be the hard part, not working out what a sentence is talking about."""
+    from saltus.argue.scenes import SCENES, negate
+    facts = [c for s in SCENES for c in s]
+    assert len(facts) == len(set(facts)) and all(len(s) == 5 for s in SCENES)
+    for c in facts:
+        assert negate(c) != c and len(re.findall(r"n't", negate(c))) == 1
+        assert c.startswith("the ") and " still " not in c, c
+    for t in T.TOPICS:                          # these get read before, or without, the claim they belong to
+        for k in ("why", "rebut"):
+            assert not re.match(r"(it|they|that|this|both|those)\b", t[k]), t[k]
+
+
+def test_frames_mean_what_they_say():
+    """Read a fixed set of wordings back into logic by their key words, as a guard on later edits."""
+    for f in fr.COND_EASY + fr.COND_HARD + fr.BICOND + fr.OR_INCL + fr.OR_EXCL + fr.NOT_BOTH:
+        low = f.lower()
+        assert ("{p}" in low or "{np}" in low) and ("{q}" in low or "{nq}" in low), f
+        assert "just in case" not in low and " holds" not in low, f

@@ -253,6 +253,7 @@ class _Argued(Drill):
 
 class Logic(_Argued):
     id, name, maker, cols, par = "logic", "Does it follow?", "logic", 2, 9
+    rev = 2
     blurb = "Tell a real proof from one that only sounds like it."
     how = ["Take every statement as true, even the silly ones.", "Decide if the conclusion must also be true.",
            "The same wordings appear in sound and unsound versions, so only the logic helps."]
@@ -261,6 +262,7 @@ class Logic(_Argued):
 
 class Flaws(_Argued):
     id, name, maker, choices, cols, par = "flaws", "Name the flaw", "flaw", 4, 2, 8
+    rev = 2
     blurb = "Spot what's wrong in an argument, or that nothing is."
     how = ["Someone makes an argument, or answers one.", "Pick what's wrong with their reasoning.",
            "A conclusion you agree with can still be badly argued, and the other way round."]
@@ -269,6 +271,7 @@ class Flaws(_Argued):
 
 class Assumptions(_Argued):
     id, name, maker, choices, par = "assume", "Hidden assumption", "assumption", 4, 6
+    rev = 2
     blurb = "Find the thing an argument needs but never says."
     how = ["Read the argument.", "Pick the statement it depends on. If that were false, the argument would fall apart.",
            "Watch for ones that say more than the argument needs."]
@@ -277,6 +280,7 @@ class Assumptions(_Argued):
 
 class Dropped(Drill):
     id, name, group = "dropped", "Dropped point", "Reasoning"
+    rev = 2
     blurb = "Keep track of a debate and catch the point nobody answered."
     how = ["Several points go by, one at a time.", "Then replies, in a different order. One point gets no reply.", "Pick the point that went unanswered."]
     keys = "1 to 8, or space to move on sooner"

@@ -6,7 +6,7 @@ Twins end in a shared ANSWER (a real reply to the reason given) or CASE (the rea
 
 LABELS = {
     "strawman": ("Strawman", "It attacks a distorted version of what was said."),
-    "adhominem": ("Attacks the person", "Who says it has no bearing on whether it's right."),
+    "adhominem": ("Attacks the person", "Who says it has nothing to do with whether it's right."),
     "tuquoque": ("“You do it too”", "Someone failing to follow their own advice doesn't make the advice wrong."),
     "redherring": ("Changes the subject", "What's brought up has nothing to do with the question."),
     "dilemma": ("False choice", "It pretends there are only two options."),
@@ -17,7 +17,7 @@ LABELS = {
     "burden": ("Shifts the burden", "Not being disproven isn't the same as being shown true."),
     "posthoc": ("After, so because of", "One thing following another doesn't show it was the cause."),
     "hasty": ("Too few examples", "The sample is far too small for a claim that big."),
-    "none": ("Nothing wrong", "The reasons given bear on the question and support what's concluded."),
+    "none": ("Nothing wrong", "The reasons are about the actual question, and they do support the conclusion."),
 }
 # types close enough that a fair-minded person could defend either: never offered together
 OVERLAP = {
@@ -59,7 +59,7 @@ In fact, {rebut}, which takes away the main reason for it.
 But look at the facts: {rebut}.
 I don't agree, because {rebut}.
 However, {rebut}. That leaves the case looking thin.
-What's been missed is that {rebut}.
+What everyone's missing is that {rebut}.
 The reason given doesn't work, since {rebut}.
 I looked into it, and {rebut}.
 But {rebut}. Without that reason, what's left?
@@ -186,7 +186,7 @@ That proves it's a bad plan.
 So the point is worthless.
 You can't expect me to believe it after that.
 So it's false, plain and simple.
-That's all the rebuttal it needs.
+That's all the answer it needs.
 So let's throw it out.""")),
 "redherring": (_l("""
 What about the fact that {side}?
@@ -300,7 +300,7 @@ It's clear that {claim}, for the simple reason that {para}.
 Anyone can see {claim}, given that {para}.
 {Para}, which shows that {claim}.
 The best argument that {claim} is that {para}.
-My grounds for saying {claim}? {Para}.
+My reason for saying {claim}? {Para}.
 Since {para}, it must be that {claim}.
 {Claim}, and the proof is that {para}.
 You ask for a reason why {claim}. Here it is: {para}."""), _l("""
@@ -676,7 +676,7 @@ Since {why}, {claim}.
 Given that {why}, it makes sense that {claim}.
 {Claim}, seeing that {why}.
 {Why}. It follows that {claim}.
-I say {claim} on the grounds that {why}.
+My reason for saying {claim} is that {why}.
 {Why}. For that reason, {claim}.
 Because {why}, {claim}.
 The fact that {why} shows that {claim}.""")
@@ -716,7 +716,7 @@ I can tell that {y}, since {x}.
 {X}. So of course {y}.
 Seeing that {x}, we can conclude that {y}.""")
 CAUSE_NEEDS = _l("""
-Nothing else that changed around then accounts for why {b}
+Nothing else that changed around then is the reason {b}
 It wasn't some other change at the time that explains why {b}
 There isn't a better explanation for why {b}""")
 GEN_NEEDS = _l("""

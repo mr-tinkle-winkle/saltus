@@ -1,6 +1,6 @@
 [project]
 name = "saltus"
-version = "0.3.0"
+version = "0.3.1"
 description = "Short, adaptive brain training: vision, memory, control, reasoning, spatial and precision drills"
 requires-python = ">=3.11"
 dependencies = ["PySide6"]

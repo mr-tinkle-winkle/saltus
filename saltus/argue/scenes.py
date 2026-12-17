@@ -1,60 +1,66 @@
 """Neutral facts for the logic drill: five per scene, so any of them can sit in one argument.
-Every fact is an "is/are/has" clause so it can be negated mechanically (see ``negate``)."""
+Every fact is an "is/are/has" clause so it can be negated mechanically (see ``negate``).
+
+Each one has to make sense on its own, to anyone, the first time they read it: the logic is meant to be the
+hard part, not working out what's being described.  So say what is happening ("the stove is being used to cook
+dinner", not "the stove is packed"), use no trade words, and name whose or which when it isn't obvious."""
 
 SCENES = [s.split("|") for s in """
-the server is down|the red light is on|the backup is running|the admin is in the building|the queue is full
-the gate is locked|the guard is on duty|the dog is outside|the lamp is lit|the truck is in the yard
-the oven is hot|the timer is running|the kitchen is empty|the fan is on|the bread is ready
-the train is late|the platform is crowded|the signal is red|the café is open|the crew is on strike
-the match is tied|the crowd is loud|the captain is injured|the clock is stopped|the roof is closed
-the river is high|the bridge is closed|the pump is working|the road is wet|the ferry is in port
-the vault is sealed|the alarm is armed|the manager is away|the camera is recording|the key is missing
-the battery is flat|the screen is dark|the charger is plugged in|the phone is in the car|the signal is weak
-the tent is up|the fire is out|the path is marked|the stove is packed|the guide is awake
-the printer is jammed|the tray is empty|the office is closed|the report is finished|the light is blinking
-the engine is cold|the hood is open|the mechanic is busy|the tire is flat|the garage is full
-the theater is sold out|the lead is sick|the stage is dark|the band is warming up|the curtain is down
-the patch is live|the servers are stable|the bug is fixed|the forum is angry|the old build is gone
-the lab is sterile|the freezer is on|the sample is safe|the technician is trained|the seal is intact
-the shop is open|the sign is lit|the till is full|the owner is upstairs|the delivery is early
-the flight is delayed|the gate is open|the pilot is rested|the runway is icy|the crew is complete
-the boss is enraged|the shield is down|the healer is alive|the timer is red|the door is sealed
-the lake is frozen|the rink is busy|the heater is on|the cabin is warm|the snow is deep
-the case is closed|the witness is lying|the file is missing|the detective is home|the window is broken
-the garden is dry|the sprinkler is on|the shed is locked|the roses are in bloom|the hose is cracked
-the museum is quiet|the tour is over|the statue is covered|the guard is asleep|the elevator is broken
-the tower is powered|the drawbridge is up|the moat is full|the archers are ready|the king is away
-the class is canceled|the room is locked|the teacher is ill|the projector is on|the hallway is quiet
-the ship is docked|the anchor is down|the cargo is loaded|the captain is ashore|the tide is out
-the mic is live|the host is ready|the stream is laggy|the chat is slow|the door is shut
-the reactor is stable|the coolant is flowing|the alarm is silent|the crew is calm|the valve is open
-the mill is running|the wind is strong|the sacks are full|the miller is tired|the cart is gone
-the pool is heated|the cover is off|the lifeguard is here|the gate is shut|the water is clear
-the market is busy|the stall is empty|the fish is fresh|the rain is heavy|the square is blocked
-the code is clean|the tests are green|the branch is merged|the build is slow|the reviewer is online
-the cat is hungry|the bowl is empty|the neighbor is home|the door is ajar|the radio is on
-the elevator is stuck|the lobby is dark|the generator is on|the super is here|the stairs are wet
-the arena is full|the match is live|the champion is tired|the referee is new|the ring is wet
-the beacon is lit|the pass is clear|the scouts are back|the camp is quiet|the horses are fed
-the safe is open|the safe room is empty|the laser is off|the inside man is ready|the van is close
-the court is booked|the net is down|the lights are on|the coach is early|the floor is wet
-the film is rolling|the set is quiet|the actor is ready|the lens is clean|the light is right
-the attic is dry|the roof is sound|the boxes are safe|the ladder is out|the hatch is open
-the drone is charged|the sky is clear|the pilot is certified|the field is empty|the link is strong
-the choir is ready|the organ is tuned|the hall is full|the candles are lit|the priest is late
-the plant is healthy|the soil is damp|the window is open|the pot is heavy|the shelf is full
-the mine is closed|the shaft is flooded|the lamps are out|the elevator is working|the foreman is gone
-the vote is final|the count is close|the hall is locked|the press is waiting|the chair is absent
-the puzzle is solved|the vault door is open|the music is playing|the floor is glowing|the statue is facing north
-the soup is salty|the chef is angry|the critic is here|the kitchen is loud|the menu is new
-the tunnel is clear|the fan is spinning|the track is dry|the train is moving|the driver is alert
-the sensor is faulty|the door is stuck|the panel is open|the wire is loose|the fuse is blown
-the island is safe|the radio is working|the raft is ready|the storm is over|the signal fire is lit
+the dog is asleep|the TV is on|the front door is locked|the baby is crying|the kitchen light is on
+the stove is being used to cook dinner|the fridge is empty|the sink is full of dirty dishes|the kitchen window is open|the kitchen floor is wet
+the road is covered in snow|the school is closed today|the bus is late|the car is almost out of gas|the traffic light is red
+the grocery store is open|the store is out of bread|the store's parking lot is full|the cashier is new to the job|the shopping carts are all outside
+the movie is sold out|the popcorn machine is broken|the movie theater is cold inside|the seats are comfortable|the movie is three hours long
+the phone is out of battery|the phone is in the car|the phone's screen is cracked|the Wi-Fi is working|the laptop is plugged in
+the printer is out of paper|the boss is on vacation|the office elevator is broken|the office is too hot|the coffee machine is being repaired
+the restaurant is full|the soup is too salty|the waiter is new to the job|the restaurant is out of chicken|the music is too loud
+the plane is delayed|the pilot is sick|the runway is covered in ice|the airport is crowded|the suitcase is too heavy
+the teacher is sick|the math test is canceled|the classroom is locked|the homework is due today|the school bus is late
+the doctor is busy|the waiting room is full|the patient is awake|the X-ray machine is broken|the test results are ready
+the grass is wet|the flowers are blooming|the garden hose is broken|the garden gate is open|the apple tree is taller than the house
+the tent is big enough for four people|the campfire is burning|the campers are out of food|the sleeping bags are dry|the flashlight is broken
+the car is dirty|the car has a flat tire|the gas tank is full|the garage door is open|the car radio is broken
+the score is tied|the goalkeeper is injured|the stadium is full|the home team is wearing red|the soccer field is muddy
+the pool is heated|the lifeguard is watching the swimmers|the pool is crowded|the diving board is broken|the showers are cold
+the beach is crowded|the ocean is cold|the sky is cloudy|the waves are big|the ice cream truck is at the beach
+the bank is closed|the ATM is out of cash|the security camera is recording|the bank manager is at lunch|the bank's front window is broken
+the party is outdoors|the music is loud|the balloons are blue|the guests are hungry|the birthday cake is chocolate
+the cat is hungry|the cat's water bowl is empty|the cat is hiding under the bed|the litter box is clean|the bedroom door is open
+the player is out of ammo|the player is low on health|the treasure chest is locked|the final boss is asleep|the game is paused
+the computer has a virus|the computer is connected to the internet|the computer's storage is full|the keyboard is broken|the computer is ten years old
+the website is down|the password is too short|the email is in the spam folder|the download is finished|the account is locked
+the pizza is cold|the pizza has mushrooms on it|the delivery driver is lost|the drinks are free|the pizza place is open until midnight
+the hotel is full|the hotel pool is closed|the room is on the top floor|the beds are uncomfortable|the breakfast is free
+the library is quiet|the book is missing|the library's computers are all being used|the librarian is at lunch|the library card is expired
+the museum is free to enter|the museum is crowded|the famous painting is fake|the gift shop is closed|the tour guide is sick
+the singer is sick|the concert tickets are sold out|the concert is outdoors|the guitar is out of tune|the microphone is broken
+the heater is broken|the windows are closed|the blankets are in the wash|the power is out|the house is cold
+the bathtub is full of water|the toilet is clogged|the towels are dirty|the bathroom door is locked|the shampoo bottle is empty
+the washing machine is broken|the clothes are wet|the laundry soap is all gone|the shirt has a stain on it|the socks are inside out
+the money is missing|the security guard is asleep|the neighbor is lying to the police|the window is broken|the thief is wearing gloves
+the ship is sinking|the captain is asleep|the lifeboats are missing|the sea is rough|the ship's radio is broken
+the train is late|the train is full|the train tickets are expensive|the train station is being painted|the train has free Wi-Fi
+the cows are in the barn|the tractor is broken|the barn door is open|the sheep are hungry|the farmer is sick
+the lion is asleep|the monkeys are being loud|the zoo is crowded|the penguins are being fed|the snake is missing from its tank
+the swing is broken|the slide is wet|the playground is empty|the sandbox is full of toys|the park gate is locked
+the castle is under attack|the king is asleep|the castle gate is locked|the dragon is hungry|the knight is wearing armor
+the astronaut is outside the spaceship|the spaceship is low on fuel|the spaceship's radio is broken|the oxygen tank is full|the spaceship is close to the moon
+the bride is late|the groom is nervous|the wedding cake is too small|the wedding is outdoors|the wedding ring is missing
+the gym is crowded|the treadmill is broken|the gym's showers are cold|the trainer is sick|the gym is open all night
+the river is frozen|the bridge is closed|the boat has a hole in it|the fishing rod is broken|the river is full of trash
+the bakery is out of bread|the cookies are hot|the baker is on vacation|the cupcakes are free today|the bakery has a long line
+the barber is on vacation|the barbershop is full|the scissors are dull|the hair dye is green|the haircuts are half price
+the roommate is at work|the rent is overdue|the apartment is messy|the neighbors are being loud|the apartment key is missing
+the toy store is closed|the escalator is broken|the mall is crowded|the shoes are on sale|the food court is being cleaned
+the picnic blanket is dirty|the lemonade is warm|the park is full of geese|the picnic table is broken|the sandwiches are soggy
+the mailbox is full|the package is too big for the mailbox|the post office is closed|the letter is missing a stamp|the mail carrier is on vacation
+the bike is locked to a fence|the bike chain is rusty|the bike helmet is too small|the bike path is covered in mud|the bike has a flat tire
+the main actor is sick|the TV show is canceled|the TV show is based on a true story|the last episode is two hours long|the villain is the hero's brother
 """.strip().split("\n")]
 
 
 def negate(clause: str) -> str:
-    for a, b in ((" is ", " isn't "), (" are ", " aren't ")):
+    for a, b in ((" is ", " isn't "), (" are ", " aren't "), (" has ", " doesn't have ")):
         if a in clause:
             return clause.replace(a, b, 1)
     raise ValueError(clause)
@@ -65,24 +71,24 @@ def negate(clause: str) -> str:
 TREE = {
     "living things": {
         "animals": {
-            "mammals": {"dogs": {"poodles": {}, "greyhounds": {}}, "whales": {"orcas": {}}, "bats": {}, "horses": {"ponies": {}}},
-            "birds": {"parrots": {"macaws": {}}, "penguins": {}, "owls": {}},
-            "fish": {"sharks": {}, "salmon": {}},
-            "insects": {"beetles": {"ladybirds": {}}, "ants": {}, "moths": {}},
-            "reptiles": {"snakes": {"cobras": {}}, "lizards": {"geckos": {}}},
+            "mammals": {"dogs": {"poodles": {}, "bulldogs": {}}, "whales": {}, "bats": {}, "horses": {"ponies": {}}},
+            "birds": {"parrots": {}, "penguins": {}, "owls": {}},
+            "fish": {"sharks": {}, "goldfish": {}},
+            "insects": {"beetles": {"ladybugs": {}}, "ants": {}, "butterflies": {}},
+            "reptiles": {"snakes": {"cobras": {}}, "lizards": {}, "crocodiles": {}},
         },
-        "plants": {"trees": {"oaks": {}, "pines": {}}, "flowers": {"roses": {}, "tulips": {}}, "cacti": {}},
+        "plants": {"trees": {"oak trees": {}, "palm trees": {}}, "flowers": {"roses": {}, "tulips": {}}, "cactuses": {}},
     },
     "machines": {
-        "vehicles": {"cars": {"taxis": {}}, "trains": {}, "bicycles": {"unicycles": {}}},
+        "vehicles": {"cars": {"taxis": {}, "police cars": {}}, "trains": {}, "motorcycles": {}},
         "computers": {"laptops": {}, "game consoles": {}},
         "clocks": {"alarm clocks": {}},
     },
-    "buildings": {"castles": {}, "libraries": {}, "houses": {"cottages": {}}, "lighthouses": {}},
-    "instruments": {"guitars": {"banjos": {}}, "pianos": {}, "drums": {"snares": {}}, "flutes": {}},
-    "foods": {"cheeses": {"cheddars": {}}, "soups": {}, "breads": {"bagels": {}}, "cakes": {}},
-    "books": {"novels": {"mysteries": {}}, "dictionaries": {}, "atlases": {}},
-    "furniture pieces": {"chairs": {"stools": {}}, "tables": {"desks": {}}, "beds": {}},
+    "buildings": {"castles": {}, "libraries": {}, "houses": {}, "lighthouses": {}, "skyscrapers": {}},
+    "musical instruments": {"guitars": {"electric guitars": {}}, "pianos": {}, "drums": {}, "flutes": {}},
+    "foods": {"cheeses": {}, "soups": {}, "breads": {"bagels": {}}, "cakes": {"cupcakes": {}}},
+    "books": {"novels": {"mystery novels": {}}, "dictionaries": {}, "cookbooks": {}},
+    "pieces of furniture": {"chairs": {"rocking chairs": {}}, "tables": {"coffee tables": {}}, "beds": {"bunk beds": {}}},
 }
 ANCESTORS: dict[str, frozenset] = {}
 

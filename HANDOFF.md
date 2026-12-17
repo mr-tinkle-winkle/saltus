@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.0: sound through pw-play, and interface sounds for every theme.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.1: plain wording in the reasoning drills.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -61,6 +61,9 @@ has enough contrast, and that it draws with no history and with a lot.
 - The rule switch drill always shows what left and right mean. It used to hide them from level 26, which he read as a bug.
 - If a change makes a drill's challenge scores incomparable, raise its `rev`, which renames its sprint and climb. The
   gauntlet id is separate.
+- **Reasoning text must make sense to anyone on first read.** He found "the stove is packed" and "the path is marked" harder to
+  decode than the logic. Say plainly what is happening, avoid trade words, and name the subject in every `why` and `rebut`,
+  because those are shown before or without the claim. `tests/test_argue.py` checks part of this.
 - **Don't use Qt's audio classes.** QSoundEffect was silent on his machine in 0.1-0.2, though it played in the sandbox through
   both PulseAudio and PipeWire 1.6.12. Jeeves and Afterglow use pw-play, so `saltus/mixer.py` does too: its own process
   (drawing can't make it stutter), one open stream, 20-30 ms from command to sound. It needs `--raw`.
