@@ -75,7 +75,7 @@ has enough contrast, and that it draws with no history and with a lot.
 - Checked: full test suite; every page and drill by screenshot; a real OpenGL window (software rendered); click
   timing and seamless loops from recorded audio; the package and the NixOS module *evaluate* against nixpkgs of 2026-12-16 with the
   exact block from his config; n-back, rhythm, pitch and Rest recorded through a real PipeWire 1.6.12, on X11 and headless Wayland (Weston);
-  every button on every page pressed in every theme.
+  every button on every page pressed in every theme (Settings in Plain only).
 - `saltus --sound-test` says a letter and reports what played it. Ask for its output if he has no sound.
 - **Not checked:** an actual `nix build` (the binary cache wasn't reachable), and anything on his hardware: KDE, the
   500 Hz monitor, Syncthing between two machines. Drawing a frame costs about 0.3 ms of Python, so 500 Hz should
