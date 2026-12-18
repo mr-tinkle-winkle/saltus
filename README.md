@@ -75,6 +75,9 @@ Nobody has been measured on these puzzles, so it shows a curve of where your IQ 
 one number. The curve also allows for picture puzzles being only part of what a full IQ test covers. Friends only see it if you
 say so.
 
+Afterwards you can go through every puzzle, with the right answer and the pattern. **Progress > IQ estimate** combines your
+tests, challenges and drills into one guess that narrows as you do more. `saltus/estimate.py` says how, and what it can't know.
+
 ## Rest
 
 Nine exercises: paced breathing, counting breaths, open sitting, body scan, tense and release, soft focus, an eye

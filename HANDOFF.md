@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.4.0: Total scores on the Progress page, and a for-fun IQ-style test.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.5.0: an overall IQ estimate, and going back over IQ test answers.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -72,6 +72,10 @@ has enough contrast, and that it draws with no history and with a lot.
 - Field of view has no decoys and its mask is the same gray blot everywhere: he took the old mask's shapes for answers.
 - Totals are a chained index, not an average of levels (see the top of `totals.py`). When a drill's `rev` goes up, `cuts()` notes the
   time and that drill starts a new baseline from there.
+- `estimate.py` is the overall IQ guess. Every number in `NORMS` is a judgement. Growth is compared with an expected learning curve, because
+  practice doesn't raise IQ: don't let raw progress push the estimate up.
+- IQ papers are rebuilt from the seed and `form`. Form 1 (0.4.0) must keep giving the same puzzles: changing `_fill`, `puzzle` or `FORM`
+  breaks looking back at old attempts. Add a form 3 instead.
 - `iq.py`: puzzles are checked to have one answer under every sensible reading, and options are balanced so they give nothing away.
   There are no norms, so never show the score without its curve (`draw_curve`). He asked for that. Change `KEY` if puzzles or scoring change.
 - Whose turn it is and how it went are shown the same way everywhere (`Drill.cues`, `cue()`, `show()`, `draw_cue`): outlined

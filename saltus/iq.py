@@ -34,7 +34,63 @@ def hard(spec: dict) -> float:
     return 64 + min(s, 50) + .5 * max(0, s - 50)
 
 
-FORM.sort(key=hard)
+FORM.sort(key=hard)                      # 0.4.0 used exactly this list; since then it only sets how hard each place is
+
+
+def _library() -> list[dict]:
+    """Every sensible mix of rules."""
+    ways = [{}] + [dict(ang=r) for r in ("cyc1", "cyc2", "cyc3", "cyc-2", "cyc-3", "cyc+", "speed")] + [dict(segs=r) for r in OPS] + \
+        [dict(pips=r) for r in ("step", "add", "sub")]
+    for sh in ("const", "rows", "latin"):
+        for f in (None, "rows", "step", "latin"):
+            for z in (None, "rows", "step", "latin"):
+                if sh != "const" or f or z:
+                    ways.append({"shape": sh, **({"fill": f} if f else {}), **({"size": z} if z else {})})
+    turns = (None, "cyc1", "cyc2", "cyc3", "cyc-2", "cyc-3", "speed")
+    out = []
+    for c in ways:
+        for d in turns:
+            for g in turns if d else (None,):
+                for b in (None, "step", "latin"):
+                    x = {**c, **({"dot": d} if d else {}), **({"ring": g} if g and g != d else {}), **({"back": b} if b else {})}
+                    if 1 <= len(x) <= 4 and set(x) != {"back"} and x not in out:
+                        out.append(x)
+    return out
+
+
+def recipe(seed) -> list[dict]:
+    """Which rules this attempt uses: as hard as ``FORM`` place by place, but a different mix every time."""
+    global _lib
+    if not _lib:
+        _lib = sorted(_library(), key=hard)
+    rng, got, kinds = random.Random(f"{seed}/recipe"), [], []
+    for old in FORM:
+        h, reach = hard(old), 1.0
+        while True:
+            # fewer, trickier rules rather than a pile of easy ones
+            near = [x for x in _lib if abs(hard(x) - h) <= reach and x not in got and len(x) <= (2 if h < 112 else 3 if h < 132 else 4)]
+            fresh = [x for x in near if _kind(x) not in kinds[-2:]]
+            if len(fresh) >= 4 or reach > 5 and near:
+                break
+            reach += .5
+        by: dict = {}                    # pick the kind first, or the kinds with most variants would crowd out the rest
+        for x in fresh or near:
+            by.setdefault(_kind(x), []).append(x)
+        deep = [x for x in near if x.get("segs") in ("and", "xor", "diff")]        # the rules that need real working out
+        if h > 100 and deep and "segs" not in kinds[-1:] and rng.random() < .55:
+            by = {"segs": deep}
+        ks = sorted(by)
+        x = rng.choice(by[rng.choices(ks, [3 if k == "segs" and h > 100 else 1 for k in ks])[0]])
+        got.append(x)
+        kinds.append(_kind(x))
+    return sorted(got, key=hard)
+
+
+def _kind(x: dict) -> str:
+    return next((k for k in ("shape", "ang", "segs", "pips") if k in x), "dot")
+
+
+_lib: list = []
 assert len(FORM) == COUNT
 
 
@@ -156,11 +212,61 @@ def puzzle(spec: dict, rng) -> dict:
         picks = [(a,) for a in range(6)]
     options = [{**ans, **{ch: alts[k][i] for k, (ch, i) in enumerate(zip(dims, x))}} for x in picks]
     rng.shuffle(options)
-    return {"grid": grid, "options": options, "right": options.index(ans), "hard": hard(spec)}
+    return {"grid": grid, "options": options, "right": options.index(ans), "hard": hard(spec), "spec": spec}
 
 
-def paper(seed) -> list[dict]:
-    return [puzzle(s, random.Random(f"{seed}/{i}")) for i, s in enumerate(FORM)]
+def paper(seed, form: int = 2) -> list[dict]:
+    """The same seed and form always give the same puzzles, so a past attempt can be looked at again."""
+    return [puzzle(s, random.Random(f"{seed}/{i}")) for i, s in enumerate(FORM if form == 1 else recipe(seed))]
+
+
+# ---------------------------------------------------------------- explaining an answer
+
+THING = {"shape": "shape", "fill": "shading", "size": "size", "back": "background", "ang": "arrow", "dot": "edge dot", "ring": "edge ring", "pips": "number of middle dots", "segs": "lines"}
+
+
+def _turn(ch: str, d: int) -> str:
+    way = "clockwise" if d > 0 else "counterclockwise"
+    return f"turns {abs(d) * 45}° {way}" if ch == "ang" else f"moves {abs(d)} place{'s' * (abs(d) > 1)} {way} around the edge"
+
+
+def explain(p: dict) -> list[str]:
+    """The pattern, one sentence per rule."""
+    out = []
+    for ch, rule in p["spec"].items():
+        g = [[c[ch] for c in r] for r in p["grid"]]
+        x, y, z = g[2]
+        name = THING[ch]
+        if rule == "const":
+            continue
+        if rule == "rows":
+            out.append(f"The {name} stays the same along each row.")
+        elif rule == "latin":
+            out.append(f"Each {name} appears once in every row, so the missing one goes here.")
+        elif rule == "step" and ch != "pips":
+            out.append({"size": "The shape gets bigger", "fill": "The shape gets darker", "back": "The background gets darker"}[ch] + " from left to right.")
+        elif rule == "step":
+            out.append(f"Each box has {y - x} more dot{'s' * (y - x > 1)} in the middle than the one before: {x}, {y}, {z}.")
+        elif rule == "add":
+            out.append(f"The dots in the middle add up: {x} + {y} = {z}.")
+        elif rule == "sub":
+            out.append(f"Take the second box's middle dots away from the first's: {x} - {y} = {z}.")
+        elif rule in CYC or rule.startswith("cyc") or rule == "speed":
+            d = (y - x + 4) % 8 - 4
+            out.append((f"In each row the {name} moves by its own steady amount. In the bottom row it " if rule == "speed" else f"With every step to the right, the {name} ") + _turn(ch, d) + ".")
+        else:
+            out.append({"or": "Lay the first two pictures on top of each other: the third has every line from both.",
+                        "and": "The third picture keeps only the lines that are in both of the first two.",
+                        "xor": "Lay the first two pictures on top of each other. Lines in both cancel out, and only the lines in just one of them stay.",
+                        "diff": "Take the first picture and remove every line that's also in the second."}[rule])
+    return out
+
+
+def slip(p: dict, k: int) -> str:
+    """What was wrong with option k."""
+    a, b = p["options"][p["right"]], p["options"][k]
+    off = [THING[c] for c in a if a[c] != b[c]]
+    return f"Your answer has the wrong {' and '.join([', '.join(off[:-1]), off[-1]] if len(off) > 1 else off)}." if off else ""
 
 
 # ---------------------------------------------------------------- the estimate
@@ -174,24 +280,37 @@ def chance(iq: float, b: float) -> float:
     return GUESS + (1 - GUESS) / (1 + math.exp(-SLOPE * (iq - b)))
 
 
-def estimate(right: list[bool]) -> dict:
+def estimate(right: list[bool], hards=None) -> dict:
     """``iq`` is the score on this test: every IQ weighed by how common it is and how well it explains the answers.
     ``mean`` and ``sd`` are the bell curve for what a proper, full IQ test would say.  It sits a little nearer 100
     than the score, as a retest by any other measure tends to, and it's wide because this test is rough."""
+    hards = hards or [hard(x) for x in FORM]
     ws = []
-    for q in range(40, 161):
+    for q in range(40, 191):
         w = -.5 * ((q - 100) / 15) ** 2
-        for s, ok in zip(FORM, right):
-            c = chance(q, hard(s))
+        for b, ok in zip(hards, right):
+            c = chance(q, b)
             w += math.log(c if ok else 1 - c)
         ws.append((q, w))
     top = max(w for _, w in ws)
     ws = [(q, math.exp(w - top)) for q, w in ws]
     z = sum(w for _, w in ws)
     raw = sum(q * w for q, w in ws) / z
-    var = sum((q - raw) ** 2 * w for q, w in ws) / z + JUDGED ** 2
-    mean, sd = 100 + WHOLE * (raw - 100), math.sqrt(WHOLE ** 2 * var + 225 * (1 - WHOLE ** 2))
-    return {"iq": round(max(85, min(145, raw))), "raw": raw, "mean": round(mean, 1), "sd": round(sd, 1)}
+    # a full IQ test: this one's puzzles share only part of what it covers, and their difficulties may be off
+    wide = 225 + JUDGED ** 2
+    post = [(q, w * math.exp((q - 100) ** 2 / 450 - (q - 100) ** 2 / 2 / wide)) for q, w in ws]
+    z = sum(w for _, w in post)
+    at = sum(q * w for q, w in post) / z
+    var = sum((q - at) ** 2 * w for q, w in post) / z
+    k = 225 * WHOLE / wide
+    noise = 1 / max(1e-4, 1 / var - 1 / wide)
+    return {"iq": round(max(85, min(145, raw))), "raw": raw, "mean": round(100 + k * (at - 100), 1), "sd": round(math.sqrt(225 - 225 * WHOLE * k + k * k * var), 1),
+            "seen": 100 + (at - 100) / var * noise, "noise": math.sqrt(noise)}          # the last two: the same evidence without the starting guess
+
+
+def shown(score: float, correct: int) -> str:
+    """The score in words.  At either end the test ran out before you did, so a flat number would claim too much."""
+    return f"> {score:.0f}" if correct >= COUNT else "< 85" if score <= 85 else f"{score:.0f}"
 
 
 def spread(mean: float, sd: float, k: float = 1.0) -> tuple[int, int]:

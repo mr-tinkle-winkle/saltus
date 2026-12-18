@@ -9,10 +9,13 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
 from saltus import challenges as ch
+from saltus import iq
 from saltus import qt_ui_kit as kit
 from saltus.drills import CHECK, TRAINING
 from saltus.gui import skin as sk
 from saltus.gui.app import PAGES, Window, load_theme
+from saltus.gui.chart import Bell
+from saltus.gui.parts import Button
 from saltus.gui.stage import IQ, Check, Fixed, Practice
 from saltus.store import Store
 
@@ -279,3 +282,71 @@ def test_iq_test_from_start_to_score(win):
     win.stage.leave()
     win.open_page("Challenges")
     assert not win.store.runs(modes=("practice",))
+
+
+def test_past_iq_results_open_again(win):
+    win.store.set("animations", True)
+    for k, (score, right) in enumerate(((141, 35), (85, 4), (112, 25))):
+        win.store.add_run(drill="iq", mode="iq", key=iq.KEY, ts=1.8e9 + k * 1000, score=score, trials=35, correct=right, seconds=1327.6,
+                          detail={"right": "", "answered": 35, "mean": 120.0, "sd": 11.0})
+    win.open_page("Challenges")
+    QTest.qWait(20)
+    n = len(win.store.runs())
+    for label, title in (("First try: > 141", "> 141"), ("< 85", "< 85"), ("112", "112")):
+        next(b for b in win.page.findChildren(Button) if b.text() == label).click()
+        QTest.qWait(60)
+        st = win.stage
+        assert win.outer.currentWidget() is st and st.state == "summary" and st.info["big"] == title and "2027" in st.info["title"]
+        assert any("22:07" in r[2] for r in st.info["rows"])
+        QTest.keyClick(st, Qt.Key_Escape)
+        assert win.outer.currentWidget() is win.home and len(win.store.runs()) == n
+        QTest.qWait(20)
+    bell = win.page.findChild(Bell)
+    QTest.mouseClick(bell, Qt.LeftButton)
+    assert win.stage.state == "summary"
+    win.stage._choose(1)
+    assert win.stage.state == "card" and win.stage.leg.drill == "iq"
+    win.stage.leave()
+
+
+def test_answers_and_the_overall_estimate_from_the_app(win):
+    import sys
+    bad = []
+    old, sys.excepthook = sys.excepthook, lambda *a: bad.append(a[1])
+    try:
+        win.store.set("animations", True)
+        win.run(lambda: IQ(win.store))
+        QTest.qWait(300)
+        QTest.keyClick(win.stage, Qt.Key_Space)
+        st, d = win.stage, win.stage.drill
+        d.given = [q["right"] if i != 6 else (q["right"] + 1) % 6 for i, q in enumerate(d.paper)]
+        d.t0 -= 60
+        QTest.keyClick(st, Qt.Key_Return); QTest.keyClick(st, Qt.Key_Return)
+        QTest.qWait(120)
+        for leave in (Qt.Key_Escape, Qt.Key_Return):
+            st._choose(st.actions.index("answers"))
+            QTest.qWait(40)
+            assert st.state == "answers" and st.drill.i == 6 and st.drill.paper == d.paper
+            QTest.keyClick(st, Qt.Key_Right)
+            QTest.keyClick(st, leave)
+            QTest.qWait(40)
+            assert st.state == "summary" and st.drill is None
+        st.leave()
+        win.open_page("Challenges")
+        QTest.qWait(20)
+        next(b for b in win.page.findChildren(Button) if b.text().startswith("First try")).click()
+        QTest.qWait(40)
+        st._choose(st.actions.index("answers"))
+        assert st.drill.paper == d.paper and st.drill.given == d.given
+        QTest.keyClick(st, Qt.Key_Escape)
+        st.leave()
+        QTest.qWait(20)
+        next(b for b in win.page.findChildren(Button) if " ± " in b.text()).click()
+        QTest.qWait(40)
+        assert win.page.what.currentText().startswith("IQ estimate") and win.page.findChild(Bell)
+        win.page.grab()
+        win.page.show_drill("total", "all")
+        QTest.qWait(20)
+        assert not bad, bad[:1]
+    finally:
+        sys.excepthook = old

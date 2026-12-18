@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
@@ -65,7 +65,7 @@ class Chart(QWidget):
         if not self.series:
             label(p, QRectF(20, 0, w - 40, h), self.empty, 15, color=dim())
             return
-        vals = [v for s in self.series for _, v, _ in s["points"]]
+        vals = [v + k * m.get("band", 0) for s in self.series for _, v, m in s["points"] for k in (-1, 1)]
         lo, hi = min(vals), max(vals)
         pad = (hi - lo) * .12 or abs(hi) * .15 or 1
         lo, hi = max(0, lo - pad) if lo >= 0 else lo - pad, hi + pad
@@ -104,6 +104,15 @@ class Chart(QWidget):
             if self.together and self.hover:
                 a = 1.0 if s["name"] == self.hover[1] else a * .35
             pts = [(QPointF(X(slot[key(t, i)]), Y(v)), t, v, m) for t, v, m in s["points"]]
+            if pts[0][3].get("band"):                          # the likely range around the line
+                hull = [QPointF(q.x(), Y(v + m["band"])) for q, _, v, m in pts] + [QPointF(q.x(), Y(v - m["band"])) for q, _, v, m in reversed(pts)]
+                if len(pts) == 1:
+                    x = pts[0][0].x()
+                    hull = [QPointF(x - 14, hull[0].y()), QPointF(x + 14, hull[0].y()), QPointF(x + 14, hull[1].y()), QPointF(x - 14, hull[1].y())]
+                area = QPainterPath(hull[0])
+                for q in hull[1:]:
+                    area.lineTo(q)
+                p.fillPath(area, dim(.18))
             path = QPainterPath(pts[0][0])
             for q, *_r in pts[1:]:
                 path.lineTo(q)
@@ -222,10 +231,16 @@ def draw_curve(p, r: QRectF, mean: float, sd: float, score: float, px: float) ->
 
 
 class Bell(QWidget):
+    clicked = Signal()
+
     def __init__(self, mean, sd, score, parent=None):
         super().__init__(parent)
         self.what = mean, sd, score
         self.setFixedHeight(190)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
 
     def paintEvent(self, _):
         with dressed(sk.current()):

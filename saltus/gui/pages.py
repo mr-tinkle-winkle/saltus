@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from .. import __version__
 from .. import challenges as ch
-from .. import iq
+from .. import estimate, iq
 from .. import qt_ui_kit as kit
 from .. import training as tr
 from ..drills import CHECK, DRILLS, GROUPS, TRAINING
@@ -20,7 +20,7 @@ from .chart import Bell, Chart, Spark
 from .parts import Button, Card, Choice, Page, Table, clear, grid, row, text
 from .sitter import SOUNDS
 from ..totals import SETS, cuts, totals
-from .stage import IQ, Check, Fixed, Practice, usable
+from .stage import IQ, Check, result, Fixed, Practice, usable
 
 SCREENS = ("match", "dark", "light", "contrast")
 
@@ -179,17 +179,26 @@ class ChallengesPage(Page):
         self.box.addWidget(text("For fun", 17, True))
         tries = s.runs(modes=("iq",), key=iq.KEY)
         c = Card(margins=20, spacing=8)
+        again = lambda r: lambda: self.win.review(IQ.past(s, r), lambda: IQ(s))                           # noqa: E731
         c.lay.addLayout(row(text("IQ-style test", 19, True, wrap=False), None,
-                            text(f"First try: {tries[0]['score']:.0f}" if tries else "Not taken yet", 15, True, wrap=False)))
+                            Button(f"First try: {iq.shown(tries[0]['score'], tries[0]['correct'])}", again(tries[0]), 14, height=34) if tries else text("Not taken yet", 15, True, wrap=False)))
         c.add(text(f"{iq.COUNT} picture puzzles in {iq.MINUTES} minutes, in the same format as Mensa Norway's online test but with our own puzzles, new every time.", 13, faded=True))
         c.add(text("The score is a rough guess, so it comes with a curve of where your IQ probably is. A real IQ test is scored against thousands of people, and nobody has been measured on this one. "
                    "Your first try means the most, because practice raises scores. It's also practice for the Patterns task in the Transfer check, so if you want a clean baseline there, take that first.", 13, faded=True))
         if tries:
-            x = tries[0]["detail"]
+            x = result(tries[0])
             a, b = iq.spread(x["mean"], x["sd"])
-            c.add(Bell(x["mean"], x["sd"], tries[0]["score"]), text(f"From your first try: a 68% chance your IQ is between {a} and {b}.", 14, True))
+            bell = Bell(x["mean"], x["sd"], tries[0]["score"])
+            bell.setCursor(Qt.PointingHandCursor)
+            bell.setToolTip("Open the full result")
+            bell.clicked.connect(again(tries[0]))
+            c.add(bell, text(f"From your first try: a 68% chance your IQ is between {a} and {b}.", 14, True))
         if len(tries) > 1:
-            c.add(text("Later tries: " + ", ".join(f"{r['score']:.0f}" for r in tries[1:][-8:]), 13))
+            c.lay.addLayout(row(text("Later tries", 13, wrap=False), *[Button(iq.shown(r["score"], r["correct"]), again(r), 13, height=30) for r in tries[1:][-8:]], None))
+        e = estimate.overall(s.runs(), cuts(s))
+        if e["pieces"]:
+            c.lay.addLayout(row(text("Best guess from everything you've done, not just this test:", 13, wrap=False),
+                                Button(f"{e['mean']:.0f} ± {e['sd']:.0f}", lambda: (self.win.open_page("Progress"), self.win.page.show_drill("guess", "")), 13, height=30), None))
         share = kit.CustomCheckBox("Let friends see my scores")
         share.setChecked(bool(s.get("share_iq", False)))
         share.toggled.connect(lambda on: (s.set("share_iq", bool(on)), self.win.share()))
@@ -208,6 +217,7 @@ class ProgressPage(Page):
         self.what = kit.CustomComboBox()
         for k, (n, _ids) in SETS.items():
             self.what.addItem(f"Total: {n.lower()}", ("total", k))
+        self.what.addItem("IQ estimate (for fun)", ("guess", ""))
         self.what.addItem(ch.GAUNTLET.name, ("challenge", ch.GAUNTLET.id))
         self.what.addItem("Daily", ("daily", ""))
         for d in TRAINING:
@@ -226,6 +236,8 @@ class ProgressPage(Page):
         self.tiles = QHBoxLayout()
         self.tiles.setSpacing(12)
         self.lay.addLayout(self.tiles)
+        self.extra = QVBoxLayout()
+        self.lay.addLayout(self.extra)
         holder = Card(margins=14)
         self.chart = Chart()
         self.chart.setMinimumHeight(340)
@@ -266,6 +278,9 @@ class ProgressPage(Page):
     def redraw(self):
         s = self.win.store
         kind, key = self.what.currentData()
+        for x in (self.device, self.friend):
+            x.setVisible(kind != "guess")
+        self.as_table.setVisible(kind != "guess")
         s.set("progress_what", [kind, key])
         days = RANGES[self.range.index][1]
         since = time.time() - days * 86400 if days else 0
@@ -273,6 +288,9 @@ class ProgressPage(Page):
         who = self.friend.currentText() if self.friend.currentIndex() > 0 else None
         theirs = self.win.friends.people().get(who, []) if who else []
         lower, fmt, extra = False, lambda v: f"{v:.0f}", ""
+        clear(self.extra)
+        if kind == "guess":
+            return self.draw_guess(since)
         if kind == "total":
             return self.draw_total(key, s.runs(device=dev), since, who, theirs)
         if kind == "drill":
@@ -335,6 +353,31 @@ class ProgressPage(Page):
             rows = sorted(((t, sr["name"], fmt(v), "PR" if m.get("star") else m.get("note", "")) for sr in series for t, v, m in sr["points"]), reverse=True)[:200]
             self.table_box.addWidget(Table(("When", "Line", "Result", ""), [(f"{dt.datetime.fromtimestamp(t):%Y-%m-%d %H:%M}", a, b, c_) for t, a, b, c_ in rows], (2, 2, 2, 3)))
 
+
+    def draw_guess(self, since):
+        """The overall IQ estimate.  See saltus/estimate.py."""
+        s = self.win.store
+        runs, at = s.runs(), cuts(s)
+        e = estimate.overall(runs, at)
+        pts = [p for p in estimate.history(runs, at) if p[0] >= since] if e["pieces"] else []
+        fmt = lambda v: f"{v:.0f}"                                             # noqa: E731
+        clear(self.tiles)
+        clear(self.table_box)
+        self.chart.setMinimumHeight(260)
+        self.chart.set_data([{"name": "Estimate", "points": [(t, m, {"band": sd, "note": f"give or take {sd:.0f}"}) for t, m, sd in pts]}], fmt, False,
+                            "Take the IQ-style test (bottom of Challenges), or do any drill twice, and an estimate starts here.")
+        if e["pieces"]:
+            m, sd = e["mean"], e["sd"]
+            (a, b), (c, d) = iq.spread(m, sd), iq.spread(m, sd, 2)
+            for k, v in (("Best guess", fmt(m)), ("68% chance it's", f"{a} to {b}"), ("95% chance it's", f"{c} to {d}"), ("Give or take", f"{sd:.0f}  (began at 15)")):
+                self.tiles.addWidget(Card(margins=12, spacing=2).add(text(k, 12, faded=True, wrap=False), text(v, 20 if len(v) < 12 else 16, True, wrap=False)), 1)
+            self.extra.addWidget(Card(margins=14).add(Bell(m, sd, m)))
+            self.table_box.addWidget(Table(["Based on", "Results used", "On its own it says"], [[n, str(k), f"{x:.0f}, give or take {y:.0f}"] for n, k, x, y in e["parts"]], [3, 2, 3]))
+        self.note.setText("Just for fun. This combines your IQ-style tests, challenges and drills. Each one counts for as much as that skill tends to go with IQ, so reasoning counts far more than reaction time.\n\n"
+                          "Practice improves drill scores without raising IQ, so your growth only counts where it beats what practice alone would give an average person.\n\n"
+                          f"The range narrows as you do more, especially more different things, but it can't get much tighter than about {estimate.FLOOR} either way. "
+                          "Nobody has been measured on these drills, so what counts as average is an educated guess, and playing more can't fix that.")
+        self.note.setVisible(True)
 
     def draw_total(self, key, runs, since, who, theirs):
         """One score for several drills.  See saltus/totals.py for what it means."""

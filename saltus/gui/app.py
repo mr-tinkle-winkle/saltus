@@ -166,6 +166,10 @@ class Window(QMainWindow):
         self._enter(self.stage)
         self.stage.start(make_plan(), make_plan)
 
+    def review(self, plan, retry) -> None:
+        self._enter(self.stage)
+        self.stage.review(plan, retry)
+
     def sit(self, x: Exercise, minutes: float, straight_in=False) -> None:
         self._enter(self.sitter)
         self.sitter.begin(x, minutes, straight_in)

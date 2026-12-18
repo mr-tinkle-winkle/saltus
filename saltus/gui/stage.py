@@ -1,6 +1,7 @@
 """Where drills run: one canvas, and the plan that decides what goes on it."""
 from __future__ import annotations
 
+import datetime as dt
 import os
 import random
 import statistics
@@ -285,6 +286,15 @@ class Check(Plan):
                 "rows": [(DRILLS[l.drill].name, f"{r['net']:.0f}", f"{r['correct']} of {r['trials']} right") for l, r in self.done]}
 
 
+def result(run: dict) -> dict:
+    """A saved attempt's score and curve, worked out again so old ones get any later correction to the maths."""
+    d = run["detail"]
+    if not d.get("right") or not run.get("seed"):
+        return {"iq": run["score"], "mean": d["mean"], "sd": d["sd"]}
+    e = iq.estimate([c == "1" for c in d["right"]], [p["hard"] for p in iq.paper(run["seed"], d.get("form", 1))])
+    return {**e, "iq": run["score"]}
+
+
 class IQ(Plan):
     """The IQ-style test, for fun."""
     strict = True
@@ -292,7 +302,19 @@ class IQ(Plan):
 
     def __init__(self, store):
         super().__init__(store)
-        self.given = False
+        self.given, self.when = False, ""
+
+    @classmethod
+    def past(cls, store, run: dict) -> "IQ":
+        """A finished attempt, for looking at again."""
+        me = cls(store)
+        me.done = [(Leg("iq", 0, run["seconds"], "iq", run["key"], adaptive=False, seed=run["seed"]), run)]
+        me.est = result(run)
+        me.before = store.runs(modes=("iq",), key=run["key"], device=None)
+        me.before = [r for r in me.before if r["ts"] < run["ts"]]
+        d = dt.datetime.fromtimestamp(run["ts"])
+        me.when = f"{d:%B} {d.day}, {d.year}"
+        return me
 
     def next(self):
         if self.given:
@@ -303,7 +325,7 @@ class IQ(Plan):
     def after(self, leg, r, hz):
         super().after(leg, r, hz)
         self.before = self.store.runs(modes=("iq",), key=iq.KEY)
-        self.est = iq.estimate([c == "1" for c in r["detail"]["right"]])
+        self.est = iq.estimate([c == "1" for c in r["detail"]["right"]], [p["hard"] for p in iq.paper(leg.seed)])
         r["detail"].update(mean=self.est["mean"], sd=self.est["sd"])
         self._save(leg, r, hz, score=self.est["iq"])
 
@@ -311,14 +333,17 @@ class IQ(Plan):
         e, r = self.est, self.done[0][1]
         m, sd = e["mean"], e["sd"]
         (a, b), (c, d) = iq.spread(m, sd), iq.spread(m, sd, 2)
-        big = "85 or lower" if e["iq"] <= 85 else "145 or higher" if e["iq"] >= 145 else str(e["iq"])
+        all_right, secs = r["correct"] >= r["trials"], int(r["seconds"])
+        sub = "You got every puzzle right, so the test ran out before you did. It can't tell how much higher you'd go." if all_right else \
+            "This is below what the test can measure well, so take it lightly." if e["iq"] <= 85 else \
+            "One short, unproven test can't pin down your IQ. The curve shows where it probably is."
         pc = iq.over(m, sd, 130) * 100
         rows = [("68% chance your IQ is", f"{a} to {b}", f"95% chance: {c} to {d}"),
                 ("Chance it's 130 or more", f"{pc:.0f}%" if pc >= 1 else "under 1%", "about what Mensa asks for"),
-                ("Right", f"{r['correct']} of {r['trials']}", f"{r['detail']['answered']} answered, {r['seconds'] // 60:.0f}:{r['seconds'] % 60:02.0f} used")]
+                ("Right", f"{r['correct']} of {r['trials']}", f"{r['detail']['answered']} answered, {secs // 60}:{secs % 60:02d} used")]
         if self.before:
-            rows.append(("First try", f"{self.before[0]['score']:.0f}", "the fairest one: practice raises scores"))
-        return {"title": "IQ-style test: your score here", "big": big, "sub": "One short, unproven test can't pin down your IQ. The curve shows where it probably is.",
+            rows.append(("First try", iq.shown(self.before[0]["score"], self.before[0]["correct"]), "the fairest one: practice raises scores"))
+        return {"title": f"IQ-style test, {self.when}" if self.when else "IQ-style test: your score here", "big": iq.shown(e["iq"], r["correct"]), "sub": sub,
                 "rows": rows, "curve": (m, sd, e["iq"])}
 
 
@@ -422,6 +447,20 @@ class Stage(QWidget):
         self._enter("summary")
         self.finished.emit(self.plan)
 
+    def review(self, plan: Plan, retry) -> None:
+        """Show a finished result again.  Nothing is saved or announced."""
+        self.plan, self.retry, self.drill, self.third, self.copied = plan, retry, None, None, False
+        self.info = plan.summary()
+        self._offer()
+        self.buttons.texts[0] = "Back"
+        self._enter("summary")
+        self.setFocus()
+
+    def _close_answers(self) -> None:
+        self.shot = self._grab()
+        self.drill = None
+        self._enter("summary")
+
     def _offer(self) -> None:
         """The buttons under a result.  The first is the main one: Space and Enter press it."""
         w, self.up_next = sk.current().word, None
@@ -432,6 +471,8 @@ class Stage(QWidget):
             if self.plan.only is None:                  # after Go, Again means this drill, not another pick
                 self.retry = lambda: Practice(self.store, 0, first=(last, "again"))
             acts = [("next", "Move on"), ("again", w("again")), ("done", w("done"))]
+        if isinstance(self.plan, IQ) and self.plan.done[0][1]["detail"].get("right") and self.plan.done[0][0].seed:
+            acts.insert(1, ("answers", "See the answers"))
         if self.third:
             acts.append(("copy" if self.third == "Copy result" else "cool", self.third))
         self.actions = [a for a, _ in acts]
@@ -456,9 +497,13 @@ class Stage(QWidget):
     # ---- frames
     def render_to(self, p: QPainter, w: int, h: int) -> None:
         p.fillRect(QRectF(0, 0, w, h), T().window())
-        if self.state == "idle" or self.state in ("run", "paused") and self.drill is None:
+        if self.state == "idle" or self.state in ("run", "paused", "answers") and self.drill is None:
             return
-        if self.state == "run":                        # always the plain look: see drills/base.py
+        if self.state == "answers":
+            self.drill.mouse = self.mouse
+            self.drill.tick(self.now)
+            self.drill.paint(p, w, h)
+        elif self.state == "run":                        # always the plain look: see drills/base.py
             self.drill.mouse = self.mouse
             self.drill.tick(self.now)
             if self.drill.done:
@@ -602,6 +647,10 @@ class Stage(QWidget):
                 self._move_on()
             elif act == "again" and self.retry:
                 self.start(self.retry(), self.retry)
+            elif act == "answers":
+                leg, r = self.plan.done[0]
+                self.drill = DRILLS["iq"].look(Ctx(level=0, seconds=1, adaptive=False, sound=self.sound), leg.seed, r["detail"])
+                self._enter("answers")
             elif act == "cool":
                 self.leave()
                 self.cooldown.emit()
@@ -637,7 +686,11 @@ class Stage(QWidget):
 
     def on_mouse(self, x, y) -> None:
         self.mouse = QPointF(x, y)
-        if self.state == "run":
+        if self.state == "answers":
+            self.drill.mouse_press(x, y)
+            if self.drill.done:
+                self._close_answers()
+        elif self.state == "run":
             self._act(lambda: self.drill.mouse_press(x, y))
         elif self.state == "card":
             if self.clock() - self.since > .25 and not (self.plan.auto and not self.new_to_you):
@@ -657,6 +710,11 @@ class Stage(QWidget):
         if e.isAutoRepeat():
             return
         k = e.key()
+        if self.state == "answers":
+            self.drill.press(k, e.text())
+            if self.drill.done or k == Qt.Key_Escape:
+                self._close_answers()
+            return
         if self.state == "run":
             if k == Qt.Key_Escape:
                 self.pause()
