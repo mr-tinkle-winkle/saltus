@@ -30,6 +30,7 @@ class Reproduce(Drill):
         self.errors.append(err)
         self.verdict = signed
         self.answer(err <= self.margin, hold=hold)
+        self.say = "Right" if self.ok else "Not close enough"
 
     def verdict_text(self, p, w, h, y=.84):
         u = min(w, h) / 1000
@@ -47,6 +48,7 @@ class Reproduce(Drill):
 
 class Interval(Reproduce):
     id, name = "interval", "Time sense"
+    cues = {"wait": (False, "Watch"), "show": (False, "Watch"), "blank": (False, "Watch"), "ready": (True, "Your turn"), "hold": (True, "Your turn")}
     blurb = "Feel exactly how long something lasted."
     how = ["A circle fills in for a while. Feel how long it lasts.", "Then hold space, or the mouse button, for the same length.",
            "Try not to count."]
@@ -109,6 +111,7 @@ class Interval(Reproduce):
 
 class Pitch(Reproduce):
     id, name = "pitch", "Pitch memory"
+    cues = {"ready": (False, "Listen"), "listen": (False, "Listen"), "noise": (False, "Listen"), "find": (True, "Your turn")}
     blurb = "Hold a note in your head and find it again."
     how = ["Listen to the note.", "Move the mouse and click to hear other notes. Right is higher.", "Press Enter when it matches."]
     keys = "click to hear, Enter to confirm"
@@ -196,6 +199,7 @@ class Pitch(Reproduce):
 
 class Rhythm(Reproduce):
     id, name = "rhythm", "Rhythm memory"
+    cues = {"ready": (False, "Listen"), "listen": (False, "Listen"), "tap": (True, "Your turn")}
     blurb = "Catch a pattern by ear and tap it straight back."
     how = ["Listen to the taps. The circle flashes along.", "Tap the same rhythm back on space.", "Only the gaps between taps count, so start whenever you like."]
     keys = "tap space"
@@ -281,6 +285,7 @@ def lab(c: QColor) -> tuple:
 
 class ColourMemory(Reproduce):
     id, name = "colour", "Color memory"
+    cues = {"show": (False, "Watch"), "blank": (False, "Watch"), "find": (True, "Your turn")}
     blurb = "Remember a color precisely enough to pick it out again."
     how = ["Look at the colors.", "One empty box gets outlined. Find the color that was there on the chart.", "Click to choose, then press Enter."]
     keys = "click, then Enter"

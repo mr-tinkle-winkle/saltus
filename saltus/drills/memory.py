@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 
-from .base import Drill, T, blend, dim, draw_shape, label, mark, panel
+from .. import qt_ui_kit as kit
+from .base import Drill, T, blend, dim, draw_shape, good_fill, label, mark, panel, pill
 from .base import lit as lit_
 
 LETTERS = "CHKLQRST"
@@ -18,6 +19,8 @@ class NBack(Drill):
     unit, blocks, climbable, sprintable, start_level, needs_sound = "back", True, False, False, 6, True
     par = 1
     own_sounds = True
+    cue_at = .742
+    VERDICT = .6                    # how long each result stays before the next square
 
     @classmethod
     def value(cls, level):
@@ -33,7 +36,7 @@ class NBack(Drill):
 
     def new_trial(self, rng, level):
         self.back = int(min(12, 1 + level // 12))
-        self.isi = 2.7 - 0.7 * (level % 12) / 12
+        self.window = 2.5 - 0.7 * (level % 12) / 12
         n = 20 + self.back
         self.seq = [[], []]
         for s, size in ((0, 9), (1, 8)):
@@ -44,7 +47,7 @@ class NBack(Drill):
                 else:
                     no = self.seq[s][i - self.back] if i >= self.back else None
                     self.seq[s].append(rng.choice([x for x in range(size) if x != no]))
-        self.i, self.said = -1, [False, False]
+        self.i, self.said, self.marks = -1, [False, False], ["", ""]
         self.block = [0, 0, 0]
         self.go("ready")
 
@@ -54,20 +57,27 @@ class NBack(Drill):
     def _score_step(self):
         for s in (0, 1):
             m, said = self.is_match(s), self.said[s]
+            self.marks[s] = ("hit" if said else "miss") if m else "extra" if said else ""
             if m or said:
                 self.block[0 if m and said else 1 if m else 2] += 1
+        wrong = "miss" in self.marks or "extra" in self.marks
+        if wrong or "hit" in self.marks:
+            self.show(not wrong)
+        if "miss" in self.marks and self.ctx.sound:
+            self.ctx.sound.play("wrong")
 
     def step(self):
-        if self.phase == "ready" and self.since >= 2.0 or self.phase == "stim" and self.since >= self.isi:
-            if self.phase == "stim":
-                self._score_step()
+        if self.phase == "ready" and self.since >= 2.0 or self.phase == "verdict" and self.since >= self.VERDICT:
             self.i += 1
             if self.i >= len(self.seq[0]):
                 return self._end_block()
-            self.said = [False, False]
+            self.said, self.marks = [False, False], ["", ""]
             self.go("stim")
             if self.ctx.sound:
                 self.ctx.sound.letter(LETTERS[self.seq[1][self.i]])
+        elif self.phase == "stim" and self.since >= self.window:
+            self._score_step()
+            self.go("verdict")
 
     def _end_block(self):
         h, m, f = self.block
@@ -79,8 +89,12 @@ class NBack(Drill):
             self.stair.level = max(0.0, self.level + max(-6.0, min(6.0, (acc - .65) * 30)))
         self.n += 1
         self.correct += acc >= .65
-        self.ok, self.note, self._hold = acc >= .65, "", 2.2
+        self.ok, self.note, self._hold = acc >= .65, "", 3.0
         self.summary = f"{acc:.0%}"
+        self.tally = f"{h} caught, {m} missed, {f} pressed by mistake"
+        then = int(min(12, 1 + self.level // 12))
+        self.say = "Block done" if not self.ctx.adaptive or self.n and self.elapsed + 38 > self.ctx.seconds else \
+            f"Next block: {then}-back" + (", harder" if then > self.back else ", easier" if then < self.back else "")
         self.go("feedback")
         if self.ctx.sound:
             self.ctx.sound.play("right" if self.ok else "wrong")
@@ -94,7 +108,7 @@ class NBack(Drill):
 
     def _say(self, s):
         if not self.said[s] and self.ctx.sound:
-            self.ctx.sound.play(("right" if self.is_match(s) else "wrong") if self.ctx.teach else "tap")
+            self.ctx.sound.play("right" if self.is_match(s) else "wrong")
         self.said[s] = True
 
     def key(self, k, text):
@@ -104,6 +118,26 @@ class NBack(Drill):
     def click(self, x, y):
         if self.phase == "stim" and y > self.size[1] * .78:
             self._say(0 if x < self.size[0] / 2 else 1)
+
+    def cue(self):
+        far = "the last one" if self.back == 1 else f"{self.back} ago"
+        if self.phase == "ready":
+            return False, "Get ready", 1 - self.since / 2
+        if self.i < self.back:
+            return False, "Just remember this one", None
+        if self.phase == "stim":
+            return True, f"Same as {far}?", 1 - self.since / self.window
+        return False, "", None
+
+    def draw_cue(self, p, w, h):
+        if self.phase == "feedback":                    # news about the next block, not a verdict
+            return pill(p, w, h * self.cue_at, min(w, h) / 1000, self.say, lit_())
+        m = [x for x in self.marks if x] if self.phase == "verdict" else []
+        super().draw_cue(p, w, h)
+        if self.phase == "verdict" and self.i >= self.back:
+            wrong = "miss" in m or "extra" in m
+            t = "You missed a match" if "miss" in m else "That wasn't a match" if wrong else "Right" if m else "Right, no match"
+            pill(p, w, h * self.cue_at, min(w, h) / 1000, t, T().danger() if wrong else good_fill() if m else None)
 
     def draw(self, p, w, h):
         u = min(w, h) / 1000
@@ -119,17 +153,23 @@ class NBack(Drill):
             if lit and (self.ctx.extra.get("letters") or not (self.ctx.sound and self.ctx.sound.audible)):     # no sound: read it instead
                 label(p, r, LETTERS[self.seq[1][self.i]], 90 * u, True, T().window())
         label(p, QRectF(0, oy - 80 * u, w, 60 * u), f"{self.back}-back", 38 * u, True)
+        if self.phase in ("stim", "verdict"):
+            label(p, QRectF(0, oy - 110 * u, w, 34 * u), f"{self.i + 1} of {len(self.seq[0])}", 21 * u, color=dim(.6))
         for s_, (t, x) in enumerate((("A   same place", w / 2 - 290 * u), ("L   same letter", w / 2 + 20 * u))):
             r = QRectF(x, h * .83, 270 * u, 78 * u)
-            said = self.phase == "stim" and self.said[s_]
-            good = self.is_match(s_) if said else None
-            panel(p, r, T().secondary() if said else T().accent(),
-                  (T().text() if good else T().danger()) if said and self.ctx.teach else T().border(), width=2.5 if said else 1.2)
-            label(p, r, t, 25 * u)
+            on = self.phase == "stim" and self.i >= self.back
+            m = self.marks[s_] if self.phase == "verdict" else ""
+            if self.phase == "stim" and self.said[s_]:          # say so the moment it's pressed
+                m = "hit" if self.is_match(s_) else "extra"
+            fill = {"hit": good_fill(), "extra": T().danger(), "miss": T().window()}.get(m) or (T().accent() if on else T().window())
+            panel(p, r, fill, T().danger() if m == "miss" else T().outline() if on else T().border(), width=3 if m == "miss" else 1.5)
+            t = {"hit": "Right", "extra": "Not a match", "miss": f"Missed: {t[4:]}"}.get(m, t)
+            label(p, r, t, 25 * u, bool(m), T().danger() if m == "miss" else kit.contrast_text(fill) if m else None if on else dim(.45), fit=True)
         if self.phase == "feedback":
-            panel(p, QRectF(w / 2 - 150 * u, h * .45 - 90 * u, 300 * u, 180 * u), T().window(), T().outline())
-            label(p, QRectF(0, h * .45 - 80 * u, w, 100 * u), self.summary, 70 * u, True)
-            label(p, QRectF(0, h * .45 + 20 * u, w, 50 * u), "of matches caught cleanly", 20 * u, color=dim())
+            panel(p, QRectF(w / 2 - 330 * u, h * .45 - 140 * u, 660 * u, 280 * u), T().window(), T().outline())
+            label(p, QRectF(0, h * .45 - 125 * u, w, 110 * u), self.summary, 76 * u, True)
+            label(p, QRectF(0, h * .45 - 18 * u, w, 44 * u), "of matches caught cleanly", 22 * u, color=dim())
+            label(p, QRectF(0, h * .45 + 52 * u, w, 50 * u), self.tally, 27 * u)
 
     def draw_feedback(self, p, w, h): ...
 
@@ -150,6 +190,7 @@ class ComplexSpan(Drill):
     keys = "→ mirror   ← not a mirror   then type the letters"
     unit, choices, par, start_level = "letters", 50, 4, 8
     sprintable = False
+    cues = {"letter": (False, "Remember this letter"), "test": (True, "Your turn"), "recall": (True, "Your turn: the letters")}
     POOL = "BFHJKLMPQRSX"
 
     @classmethod
@@ -181,11 +222,29 @@ class ComplexSpan(Drill):
             self.go("test")
         elif self.phase == "test" and self.since >= self.late:
             self._judge(None)
+        elif self.phase == "verdict" and self.since >= .5:
+            self.i += 1
+            self.go("letter" if self.i < self.k else "recall")
+            if self.phase == "recall" and self.ctx.sound:
+                self.ctx.sound.play("on")
 
     def _judge(self, sym):
-        self.right += sym is not None and sym == self.tests[self.i][1]
-        self.i += 1
-        self.go("letter" if self.i < self.k else "recall")
+        self.was = sym is not None and sym == self.tests[self.i][1]
+        self.right += self.was
+        self.told = "Right" if self.was else "Too slow" if sym is None else "Wrong"
+        self.show(self.was)
+        self.go("verdict")
+        if self.ctx.sound:
+            self.ctx.sound.play("right" if self.was else "wrong")
+
+    def cue(self):
+        c = super().cue()
+        return c and (c[0], c[1], 1 - self.since / self.late if self.phase == "test" else None)
+
+    def draw_cue(self, p, w, h):
+        super().draw_cue(p, w, h)
+        if self.phase == "verdict":
+            pill(p, w, h * self.cue_at, min(w, h) / 1000, self.told, good_fill() if self.was else T().danger())
 
     def key(self, k, text):
         if self.phase == "test" and k in (Qt.Key_Left, Qt.Key_Right) and self.since > .15:
@@ -226,7 +285,8 @@ class ComplexSpan(Drill):
         u = min(w, h) / 1000
         if self.phase == "letter":
             label(p, QRectF(0, h * .3, w, h * .4), self.word[self.i], 220 * u, True)
-        elif self.phase == "test":
+            label(p, QRectF(0, h * .16, w, 40 * u), f"Letter {self.i + 1} of {self.k}", 24 * u, color=dim(.7))
+        elif self.phase in ("test", "verdict"):
             g, _ = self.tests[self.i]
             s = 62 * u
             for y in range(6):
@@ -235,7 +295,6 @@ class ComplexSpan(Drill):
                     p.fillRect(r, lit_() if g[y][x] else T().surface())
             label(p, QRectF(0, h * .68, w, 50 * u), "Mirror image?", 28 * u)
             label(p, QRectF(0, h * .74, w, 50 * u), "←  no          yes  →", 26 * u, color=dim())
-            p.fillRect(QRectF(w * .4, h * .82, w * .2 * max(0, 1 - self.since / self.late), 3), T().text())
         else:
             bx = 92 * u
             for i in range(self.k):

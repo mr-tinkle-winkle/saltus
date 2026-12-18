@@ -50,6 +50,9 @@ class Drill:
     sprintable = True
     rev = 1                         # goes up when a change makes old challenge scores incomparable
     own_sounds = False              # plays its own when you press something
+    cues: dict = {}                 # phase -> (is it your turn?, what the label says)
+    cue_at = .014                   # where the label sits, as a share of the height
+    turn_sound = False              # a sound when it becomes your turn
     tested = False                  # True: transfer check only, never trainable
 
     def __init__(self, ctx: Ctx):
@@ -63,6 +66,7 @@ class Drill:
         self.done = False
         self.ok = None
         self.note = ""
+        self.glow, self.say, self._hold = None, "", .6    # the last verdict shown: (ok, when, how long)
         self.deadline = 0.0             # seconds allowed for this answer (0 = no limit)
         self.mouse = QPointF(-1, -1)
         self.size = (1000.0, 1000.0)
@@ -106,6 +110,8 @@ class Drill:
         self._next()
 
     def go(self, phase: str) -> None:
+        if self.turn_sound and self.ctx.sound and self.cues.get(phase, (0,))[0] and not self.cues.get(self.phase, (0,))[0]:
+            self.ctx.sound.play("on")
         self.phase, self.pt, self.shown, self._painted = phase, self.now, False, False
 
     def _next(self) -> None:
@@ -129,9 +135,20 @@ class Drill:
             else:
                 self.lives -= 1
         self._hold = hold
+        self.say = "Right" if ok else "Wrong"
+        self.show(ok)
         self.go("feedback")
         if self.ctx.sound:
             self.ctx.sound.play("right" if ok else "wrong")
+
+    def show(self, ok: bool) -> None:
+        """Colour the edge of the screen.  It fades on its own, over whatever comes next."""
+        self.glow = (bool(ok), self.now, max(.45, min(.9, self._hold)))
+
+    def cue(self) -> "tuple | None":
+        """(your turn?, text, share of the time left or None) for the label, or None for no label."""
+        c = self.cues.get(self.phase)
+        return c and (*c, None)
 
     @property
     def reading(self) -> bool:
@@ -152,7 +169,8 @@ class Drill:
         self.step()
 
     def timeout(self) -> None:
-        self.answer(False, self.late_note(), self.deadline)
+        self.answer(False, self.late_note(), self.deadline, hold=.8)
+        self.say = "Too slow"
 
     def late_note(self) -> str:
         return ""
@@ -205,7 +223,33 @@ class Drill:
                 self.draw_feedback(p, w, h)
             elif self.deadline and self.phase == "ask":
                 left = max(0.0, 1 - self.since / self.deadline)
-                p.fillRect(QRectF(w * 0.3, h * 0.965, w * 0.4 * left, 3), T().text())
+                p.fillRect(QRectF(w * 0.3, h * 0.965, w * 0.4 * left, h * .007), T().danger() if left < .25 else dim(.8))
+            if not self.tested:
+                self.draw_cue(p, w, h)
+
+    def draw_cue(self, p, w, h) -> None:
+        u = min(w, h) / 1000
+        if self.glow:
+            ok, at, long = self.glow
+            k = 1 - (self.now - at) / long
+            if k > 0:
+                c = QColor(good_ink() if ok else T().danger())
+                c.setAlphaF(min(1.0, k * 1.6) * .9)
+                e = 9 * u
+                for r in ((0, 0, w, e), (0, h - e, w, e), (0, e, e, h - 2 * e), (w - e, e, e, h - 2 * e)):
+                    p.fillRect(QRectF(*r), c)
+        if self.phase == "feedback":
+            if self.say and (self._hold >= .3 or self.reading):
+                pill(p, w, h * self.cue_at, u, self.say, good_fill() if self.ok else T().danger())
+            return
+        c = self.cue()
+        if c:
+            mine, text, left = c
+            pill(p, w, h * self.cue_at, u, text, lit() if mine else None)
+            if left is not None:
+                full = 340 * u
+                p.fillRect(QRectF(w / 2 - full / 2, h * self.cue_at + 46 * u, full, 7 * u), T().surface())
+                p.fillRect(QRectF(w / 2 - full / 2, h * self.cue_at + 46 * u, full * max(0.0, left), 7 * u), lit())
 
     def draw_feedback(self, p, w, h) -> None:
         u = min(w, h) / 1000
@@ -214,7 +258,7 @@ class Drill:
             panel(p, box, T().surface(), T().outline())
             label(p, QRectF(box.x() + 24 * u, box.y() + 14 * u, box.width() - 48 * u, 110 * u), self.note, 25 * u, fit=True)
             label(p, QRectF(box.x(), box.bottom() - 44 * u, box.width(), 32 * u), "Space to continue", 18 * u, color=dim())
-        else:
+        elif self.tested:
             mark(p, QPointF(w / 2, h - 60 * u), 20 * u, self.ok)
 
 
@@ -232,6 +276,7 @@ PLAIN = {
     "contrast": kit.presets.dark(),
 }
 LIT = {"dark": "#98a1ab", "light": "#626a74"}           # big filled shapes: calmer than the text colour
+GOOD_INK = {"dark": "#6fb98a", "light": "#2c7a49"}
 GOOD = {"dark": "#3d6a4e", "light": "#93bd9c"}
 _screen = ["dark"]
 _dress: list = []
@@ -264,6 +309,11 @@ def lit() -> QColor:
 
 def good_fill() -> QColor:
     return QColor(GOOD.get(_screen[0]) or T().text())
+
+
+def good_ink() -> QColor:
+    """Green that shows up as a line."""
+    return QColor(GOOD_INK.get(_screen[0], "#6fb98a"))
 
 
 def is_light() -> bool:
@@ -310,6 +360,13 @@ def panel(p, r: QRectF, fill, line=None, radius=12.0, width=1.5) -> None:
     if line is not None:
         p.setPen(QPen(QColor(line), width))
         p.drawPath(path)
+
+
+def pill(p, w, y, u, text, fill=None) -> None:
+    """The label that says whose turn it is.  Filled: yours.  Outline only: just watch."""
+    r = QRectF(w / 2 - 170 * u, y, 340 * u, 38 * u)
+    panel(p, r, fill or T().window(), None if fill else T().border(), radius=19 * u)
+    label(p, r, text, 22 * u, bool(fill), kit.contrast_text(fill) if fill else dim(.7), fit=True)
 
 
 def mark(p, c: QPointF, s: float, ok: bool) -> None:
@@ -391,7 +448,7 @@ class Options:
             num = QColor(ink)
             num.setAlphaF(0.6)
             label(p, QRectF(r.x() + px * .5, r.y(), px * 1.2, r.height()), str(i + 1), px * .8, color=num)
-            tag = "" if right is None or r.width() < px * 14 else "Your answer" if bad else "Right answer" if good and chosen != i else ""
+            tag = "" if right is None or r.width() < px * 14 else "Your answer" if bad else "Right answer" if good and chosen != i else "Right" if good else ""
             room = px * 5.2 if tag else 0
             if tag:
                 label(p, QRectF(r.right() - room - px * .4, r.y(), room, r.height()), tag, px * .72, True,

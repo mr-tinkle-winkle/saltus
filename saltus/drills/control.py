@@ -88,6 +88,7 @@ class StopSignal(Drill):
     how = ["Press the way the arrow points right away. Never wait to see if a ring is coming: most arrows don't get one.",
            "If a ring does pop up, try to stop your finger before it presses.",
            "The ring is late on purpose, so it will beat you about half the time. That isn't a mistake."]
+    cue_at = 2.0                    # off the screen: the words go in the middle here
     WARM = 8                        # arrows with no rings, to find your own speed
     keys = "← →"
     unit, lower_better, smooth, climbable, sprintable, start_level, par = "ms", True, True, False, False, 40, 1
@@ -145,6 +146,8 @@ class StopSignal(Drill):
         self.n += 1
         self.correct += ok
         beaten = self.stop and not ok
+        if not beaten:
+            self.show(ok)
         self.say = ("Stopped" if ok else "The ring won that one" if self.ring else "Pressed before the ring") if self.stop else \
             "" if ok else "Too slow. Don't wait for the ring" if said is None or said == self.right else "Wrong way"
         self.ok, self.note, self._hold = ok, "", .12 if ok and not self.stop else .5 if self.stop else .7
@@ -174,7 +177,7 @@ class StopSignal(Drill):
         if self.ring:
             draw_shape(p, "circle", c, 165 * u, False, width=16 * u)
         if fb and self.say:
-            label(p, QRectF(0, h * .72, w, 50 * u), self.say, 28 * u, color=dim(.85))
+            label(p, QRectF(0, h * .72, w, 50 * u), self.say, 28 * u, True, dim(.85) if self.ok or self.stop else T().danger())
         elif self.n < self.WARM:
             label(p, QRectF(0, h * .72, w, 50 * u), "Warming up: no rings yet", 24 * u, color=dim(.6))
 

@@ -12,6 +12,8 @@ from .base import Drill, T, cross, dim, draw_shape, label
 class FieldOfView(Drill):
     rev = 2
     id, name, group = "ufov", "Field of view", "Vision"
+    cues = {"fix": (False, "Look at the middle"), "flash": (False, "Look at the middle"), "mask": (False, "Look at the middle"),
+            "arrow": (True, "Your turn"), "where": (True, "Your turn")}
     blurb = "Take in the center and the edge of your vision in one glance."
     how = ["Keep your eyes on the cross.", "An arrow flashes in the middle while a circle flashes somewhere around it.",
            "Answer which way the arrow pointed, then click where the circle was."]
@@ -165,6 +167,8 @@ class FieldOfView(Drill):
 
 class ObjectTracking(Drill):
     id, name, group = "mot", "Object tracking", "Vision"
+    cues = {"mark": (False, "Watch"), "move": (False, "Keep following them"), "pick": (True, "Your turn")}
+    turn_sound = True
     blurb = "Follow several moving dots at once."
     how = ["Some dots blink at the start. Those are yours.", "They all turn identical and move around. Don't lose track.",
            "When they stop, click the ones you were following."]

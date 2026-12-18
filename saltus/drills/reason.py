@@ -287,6 +287,8 @@ class Dropped(Drill):
     rev = 2
     blurb = "Keep track of a debate and catch the point nobody answered."
     how = ["Several points go by, one at a time.", "Then replies, in a different order. One point gets no reply.", "Pick the point that went unanswered."]
+    cues = {"card": (False, "Just read"), "turn": (False, "Next: the replies"), "ask": (True, "Your turn")}
+    turn_sound = True
     keys = "1 to 8, or space to move on sooner"
     unit, choices, par, start_level, sprintable = "points", 4, 3, 4, False
 
@@ -318,10 +320,16 @@ class Dropped(Drill):
     def step(self):
         if self.phase == "card" and self.since >= self.each:
             self._turn()
+        elif self.phase == "turn" and self.since >= 1.1:
+            self.go("card")
+
+    def cue(self):
+        c = super().cue()
+        return c and (c[0], c[1], 1 - self.since / self.each if self.phase == "card" else None)
 
     def _turn(self):
         self.i += 1
-        self.go("card" if self.i < len(self.cards) else "ask")
+        self.go("ask" if self.i >= len(self.cards) else "turn" if self.i == len(self.d["points"]) else "card")
         self.deadline = 25.0
 
     def _say(self, i):
@@ -352,8 +360,12 @@ class Dropped(Drill):
             label(p, QRectF(x, h * .22, bw, 50 * u), f"{kind} {k} of {n if kind == 'Point' else n - 1}", 25 * u, color=dim(.8))
             r = QRectF(x, h * .3, bw, 300 * u)
             panel(p, r, T().surface() if kind == "Point" else T().accent(), T().border())
-            label(p, r.adjusted(36 * u, 20 * u, -36 * u, -20 * u), t, 37 * u, fit=True)
-            p.fillRect(QRectF(x, r.bottom() + 24 * u, bw * max(0, 1 - self.since / self.each), 3), dim())
+            k = min(1.0, self.since / .2)                       # each card fades in, so you notice it changed
+            label(p, r.adjusted(36 * u, 20 * u, -36 * u, -20 * u), t, 37 * u, color=dim(k), fit=True)
+            label(p, QRectF(x, r.bottom() + 14 * u, bw, 36 * u), "Moves on by itself. Space if you're done early.", 20 * u, color=dim())
+        elif self.phase == "turn":
+            label(p, QRectF(x, h * .32, bw, 80 * u), "Now the replies", 48 * u, True)
+            label(p, QRectF(x, h * .42, bw, 50 * u), "One of those points won't get one.", 28 * u, color=dim(.8))
         else:
             label(p, QRectF(x, h * .1, bw, 60 * u), "Which point did nobody answer?", 32 * u, True)
             top = h * .1 + 90 * u

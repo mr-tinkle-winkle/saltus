@@ -317,3 +317,60 @@ def test_stop_signal_warms_up_then_spots_waiting(app):
         elif not d.ok:
             assert "won" in d.say or "before" in d.say
     assert stops == 8 and .45 < d.limit < .55 and d.late == 40 - 20 - sum(1 for _ in range(5)) and max(d.ssds) < d.limit
+
+
+def test_every_drill_that_moves_by_itself_says_whose_turn_it_is(app):
+    """Run each drill with nobody answering and look at the label in every phase."""
+    for d_id in ("ufov", "mot", "nback", "span", "dropped", "interval", "pitch", "rhythm", "colour"):
+        d = make(DRILLS[d_id], level=14, seconds=40)
+        d.begin(0.0)
+        d.size = (600, 400)
+        seen, t = {}, 0.0
+        while t < 45 and not d.done:
+            t += .02
+            d.tick(t)
+            d.swapped(t) if setattr(d, "_painted", True) is None else None
+            if d.phase not in ("feedback", "verdict") and not d.done:
+                c = d.cue()
+                assert c and c[1], (d_id, d.phase)
+                seen[d.phase] = c[0]
+        assert True in seen.values() and False in seen.values(), (d_id, seen)
+
+
+def test_nback_tells_you_about_every_kind_of_result(app):
+    heard = []
+
+    class Ear:
+        audible = on = True
+        def play(self, n): heard.append(n)
+        def letter(self, c): ...
+    d = make(DRILLS["nback"], level=0, seconds=80, sound=Ear())
+    d.begin(0.0)
+    d.seq = [[0, 0, 1, 1, 2] + d.seq[0][5:], [0, 1, 2, 3, 4] + d.seq[1][5:]]
+    t, got = 0.0, {}
+    while d.i < 5:
+        t += .02
+        d.tick(t)
+        d.mouse_press(-1, -1)
+        if d.phase == "stim" and d.since > .5:
+            if d.i == 1 and not d.said[0]: d.press(Qt.Key_A)       # a match, caught
+            if d.i == 2 and not d.said[1]: d.press(Qt.Key_L)       # not a match
+        if d.phase == "verdict":
+            got[d.i] = (tuple(d.marks), d.glow and d.glow[0], d.glow and d.glow[1] > t - .7)
+            before = list(d.said)
+            d.press(Qt.Key_A)
+            assert d.said == before                                 # too late for this one
+    assert got[0][0] == ("", "") and got[1] == (("hit", ""), True, True) and got[2][0] == ("", "extra") and got[2][1] is False
+    assert got[3][0] == ("miss", "") and got[4][0][0] == ""
+    assert heard[:3] == ["right", "wrong", "wrong"]
+
+
+def test_running_out_of_time_says_so(app):
+    for d_id in ("switch", "stroop", "logic", "rotation"):
+        d = make(DRILLS[d_id], level=40, seconds=60)
+        d.begin(0.0)
+        t = 0.0
+        while not d.n:
+            t += .05
+            d.tick(t)
+        assert d.say == "Too slow" and d.glow[0] is False, d_id

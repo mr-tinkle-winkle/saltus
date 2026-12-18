@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.2: softer drill screens, reworked stop signal, labelled answers.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.3: clear turns and verdicts in every drill.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -67,6 +67,9 @@ has enough contrast, and that it draws with no history and with a lot.
 - **Drill screens are soft on purpose** (`PLAIN`, `LIT`, `GOOD` in `drills/base.py`). Black and white left him with after-images that hid
   the next thing. By default the screen follows how light the theme is, and the stage cross-fades in and out. Don't put
   large areas of text colour on screen: use `lit()`.
+- Whose turn it is and how it went are shown the same way everywhere (`Drill.cues`, `cue()`, `show()`, `draw_cue`): outlined
+  label = just watch, filled label = your turn, then Right / Wrong / Too slow plus a coloured edge that fades. A new drill
+  that moves on by itself needs `cues`. N-back holds each result for 0.6 s (`VERDICT`) and says when a match was missed.
 - Stop signal: 8 arrows with no rings measure your own speed, then anything over 1.4x that counts as waiting. Losing to the ring is never shown as
   a mistake, because the staircase aims for half.
 - Reasoning drills ignore answers in the first half second: a leftover double click used to answer the next question.
