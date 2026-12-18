@@ -241,3 +241,21 @@ def test_again_after_go_repeats_that_drill(win):
         win.stage._choose(1)
         assert win.stage.state == "card" and win.stage.leg.drill == did
         win.stage.leave()
+
+
+@pytest.mark.parametrize("make", [lambda s: Practice(s, 90, only="switch"), lambda s: Practice(s, 0), lambda s: Practice(s, 60),
+                                  lambda s: Fixed(s, ch.BY_ID[ch.GAUNTLET.id]), lambda s: Check(s, 1)])
+def test_everything_reaches_its_results_with_animations_on(win, make, monkeypatch):
+    """They ended on a black screen once, because only the tests had animations off."""
+    import sys
+    bad = []
+    monkeypatch.setattr(sys, "excepthook", lambda *a: bad.append(a[1]))
+    win.store.set("animations", True)
+    win.stage.clock = Clock(30)
+    win.run(lambda: make(win.store))
+    mash(win, "summary")
+    QTest.qWait(80)
+    assert win.stage.state == "summary" and win.stage.drill is None and not bad, bad[:1]
+    win.stage._choose(0)
+    QTest.qWait(40)
+    assert not bad

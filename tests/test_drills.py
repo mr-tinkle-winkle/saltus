@@ -374,3 +374,20 @@ def test_running_out_of_time_says_so(app):
             t += .05
             d.tick(t)
         assert d.say == "Too slow" and d.glow[0] is False, d_id
+
+
+def test_field_of_view_never_loops_on_slow_frames(app):
+    """A 500 Hz screen that can only be drawn at 90 a second, with a stutter on every flash."""
+    d = make(DRILLS["ufov"], level=60, hz=500.0, adaptive=False, seconds=60)
+    d.begin(0.0)
+    t, fixes, was = 0.0, 0, ""
+    while d.n < 12:
+        t += .011 if d.phase != "flash" else .05
+        d.tick(t)
+        d._painted = True
+        d.swapped(t)
+        fixes += d.phase == "fix" and was != "fix"
+        was = d.phase
+        if d.since > .3 and d.phase == "arrow": d.press(Qt.Key_Right)
+        elif d.since > .3 and d.phase == "where": d.press(Qt.Key_W, "w")
+    assert fixes <= 12 + 6 and d.voids <= 6

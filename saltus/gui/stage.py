@@ -48,8 +48,10 @@ class RasterCanvas(_Canvas, QWidget):
 
     def paintEvent(self, _):
         p = QPainter(self)
-        self.stage.render_to(p, self.width(), self.height())
-        p.end()
+        try:
+            self.stage.render_to(p, self.width(), self.height())
+        finally:
+            p.end()
         QTimer.singleShot(0, self.stage.on_swapped)
 
 
@@ -74,8 +76,10 @@ def make_canvas(stage):
 
         def paintGL(self):
             p = QPainter(self)
-            self.stage.render_to(p, self.width(), self.height())
-            p.end()
+            try:
+                self.stage.render_to(p, self.width(), self.height())
+            finally:
+                p.end()                        # or one bad frame would black out every one after it
     return GLCanvas(stage)
 
 
@@ -297,7 +301,7 @@ class Stage(QWidget):
         self.since = 0.0
         self.offset = 0.0
         self.mouse = QPointF(-1, -1)
-        self.fade, self.fade_at = None, 0.0
+        self.fade, self.fade_at, self.shot = None, 0.0, None
         self.buttons = Options([])
         self.swaps: list[float] = []
         self.retry = None
@@ -330,10 +334,13 @@ class Stage(QWidget):
         self._next_leg()
         self.setFocus()
 
+    def _grab(self):
+        return self.canvas.grab() if self.isVisible() and self.store.get("animations", True) else None
+
     def _enter(self, state) -> None:
-        self.fade = None
-        if (state == "run") != (self.state == "run") and self.state != "idle" and state != "idle" and self.isVisible() and self.store.get("animations", True):
-            self.fade = self.canvas.grab()                 # cross-fade between the theme and the plain drill screen
+        shot, self.shot, self.fade = self.shot, None, None
+        if (state == "run") != (self.state == "run") and self.state != "idle" and state != "idle":
+            self.fade = shot or self._grab()                 # cross-fade between the theme and the plain drill screen
             self.fade_at = self.clock()
         self.state, self.since = state, self.clock()
         self.canvas.setCursor(Qt.BlankCursor if state == "run" and self.drill.id in ("stop", "switch", "nback", "rhythm") else Qt.ArrowCursor)
@@ -358,6 +365,7 @@ class Stage(QWidget):
         self._enter("run")
 
     def _leg_done(self) -> None:
+        self.shot = self._grab()               # while there's still a drill to photograph
         d, r = self.drill, self.drill.result()
         r["next_level"] = d.level if d.id != "stop" or r["level"] is None else max(0.0, r["level"])
         self.plan.after(self.leg, r, self.real_hz() if d.smooth else self.screen_hz())
@@ -409,7 +417,7 @@ class Stage(QWidget):
     # ---- frames
     def render_to(self, p: QPainter, w: int, h: int) -> None:
         p.fillRect(QRectF(0, 0, w, h), T().window())
-        if self.state == "idle":
+        if self.state == "idle" or self.state in ("run", "paused") and self.drill is None:
             return
         if self.state == "run":                        # always the plain look: see drills/base.py
             self.drill.mouse = self.mouse

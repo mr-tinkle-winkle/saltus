@@ -10,12 +10,13 @@ from .base import Drill, T, cross, dim, draw_shape, label
 
 
 class FieldOfView(Drill):
-    rev = 2
+    rev = 3
     id, name, group = "ufov", "Field of view", "Vision"
-    cues = {"fix": (False, "Look at the middle"), "flash": (False, "Look at the middle"), "mask": (False, "Look at the middle"),
+    cues = {"fix": (False, "Look at the middle"), "flash": (False, "Look at the middle"), "mask": (False, "Ignore the blots"),
             "arrow": (True, "Your turn"), "where": (True, "Your turn")}
     blurb = "Take in the center and the edge of your vision in one glance."
     how = ["Keep your eyes on the cross.", "An arrow flashes in the middle while a circle flashes somewhere around it.",
+           "Gray blots then cover every spot. They mean nothing: they just wipe the after-image.",
            "Answer which way the arrow pointed, then click where the circle was."]
     keys = "← → for the arrow, then click the spoke"
     unit, lower_better, choices, smooth, par, start_level = "ms", True, 16, True, 16, 10
@@ -32,16 +33,21 @@ class FieldOfView(Drill):
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.actual, self.voids, self.retries = [], 0, 0
+        self.actual, self.voids, self.redone = [], 0, False
+        self.gaps, self.last = [], None
+
+    @property
+    def frame(self) -> float:
+        """Milliseconds a frame really takes here.  A 500 Hz screen doesn't mean 500 drawn frames a second."""
+        return max(1000 / self.ctx.hz, statistics.median(self.gaps) if len(self.gaps) >= 20 else 0)
 
     def new_trial(self, rng, level):
         self.ms = max(1000 / self.ctx.hz, self.value(level))
         self.right = rng.random() < .5
         self.spoke = rng.randrange(8)
         self.ring = rng.randrange(3) if level >= 10 else rng.randrange(2)
-        self.clutter = level >= 18
         self.wait = rng.uniform(0.7, 1.3)
-        self.marks = [(rng.random(), rng.random(), rng.uniform(.5, 1.4), rng.random() < .5) for _ in range(150)]
+        self.redone = False
         self.said = None
         self.picked = None
         self.t_on = None
@@ -63,24 +69,26 @@ class FieldOfView(Drill):
     def swapped(self, now):
         first = not self.shown
         super().swapped(now)
+        if self.last is not None and self.phase in ("fix", "mask"):
+            self.gaps = self.gaps[-59:] + [(now - self.last) * 1000]
+        self.last = now
         if not self.shown:
             return
         if self.phase == "flash":
             if first:
                 self.t_on = now
             # leave on the frame that lands closest to the wanted duration
-            if (now - self.t_on) * 1000 + 1500 / self.ctx.hz >= self.ms:
+            if (now - self.t_on) * 1000 + 1.5 * self.frame >= self.ms:
                 self.go("mask")
         elif self.phase == "mask" and first and self.t_on is not None:
             got = (now - self.t_on) * 1000
-            if got > self.ms + 1700 / self.ctx.hz and self.retries < 4:
+            if got > self.ms + 2.5 * self.frame + 4 and not self.redone and self.voids < 3 + self.n / 4:
                 self.voids += 1            # a dropped frame showed it for too long: do it again, uncounted
-                self.retries += 1
+                self.redone = True         # once only: never keep someone waiting for a perfect frame
                 self.spoke = (self.spoke + 3) % 8
                 self.right = not self.right
                 self.go("fix")
                 return
-            self.retries = 0
             self.actual.append(got)
 
     def key(self, k, text):
@@ -122,15 +130,13 @@ class FieldOfView(Drill):
             cross(p, c, 16 * u)
         elif ph == "flash":
             self.arrow(p, c, 26 * u, self.right)
+            draw_shape(p, "circle", self.at(self.spoke, self.ring), 21 * u)
+        elif ph == "mask":
+            # the same blot on every spot, so there's nothing in it to mistake for the answer
+            draw_shape(p, "circle", c, 52 * u, True, T().border())
             for s in range(8):
                 for r in range(3):
-                    if (s, r) == (self.spoke, self.ring):
-                        draw_shape(p, "circle", self.at(s, r), 21 * u)
-                    elif self.clutter:
-                        draw_shape(p, "square", self.at(s, r), 19 * u)
-        elif ph == "mask":
-            for x, y, k, f in self.marks:
-                draw_shape(p, "square" if f else "circle", QPointF(x * w, y * h), 24 * u * k, filled=k > .9)
+                    draw_shape(p, "circle", self.at(s, r), 30 * u, True, T().border())
         elif ph == "arrow":
             label(p, QRectF(0, h * .3, w, 50 * u), "Which way did the arrow point?", 28 * u)
             self.arrow(p, c - QPointF(110 * u, 0), 34 * u, False)

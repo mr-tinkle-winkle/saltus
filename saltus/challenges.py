@@ -27,7 +27,7 @@ class Challenge:
         return f"{score:.0f}" if self.kind == "gauntlet" else f"{score:.0f} points"
 
 
-GAUNTLET = Challenge("gauntlet-4", "The Gauntlet", "Five drills, one minute each, one score.", kind="gauntlet", legs=(
+GAUNTLET = Challenge("gauntlet-5", "The Gauntlet", "Five drills, one minute each, one score.", kind="gauntlet", legs=(
     ("ufov", 40, 60), ("relational", 30, 60), ("switch", 36, 60), ("rotation", 30, 60), ("flaws", 30, 60)))
 
 CHALLENGES: list[Challenge] = [GAUNTLET]

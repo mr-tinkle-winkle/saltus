@@ -16,7 +16,7 @@
         in
         python.pkgs.buildPythonApplication {
           pname = "saltus";
-          version = "0.3.3";
+          version = "0.3.4";
           format = "pyproject";
           src = ./.;
 
