@@ -24,6 +24,8 @@ def history(s, seed=1, gain=14, days=45, hz=500.0):
     r = random.Random(seed)
     now = time.time()
     for d in DRILLS.values():
+        if d.id == "iq":
+            continue
         if d.tested:
             for k, age in enumerate((days + 2, days + 1.5, days + 1, 12)):
                 s.add_run(drill=d.id, mode="check", key=str(k), ts=now - age * 86400, score=round(r.uniform(10, 14) + (k == 3) * r.uniform(0, 4), 1), level=1, value=1, trials=20, correct=14, seconds=150, hz=hz)
@@ -61,7 +63,7 @@ def main():
         Friends(s).publish()
     s = Store(f"{tmp}/me.db")
     for k, v in (("device_name", "true-larp"), ("player_name", "mrtw"), ("friends_folder", tmp + "/share"), ("fullscreen", False), ("sound", False),
-                 ("progress_drill", "ufov"), ("animations", False)):
+                 ("progress_what", ["total", "all"]), ("animations", False)):
         s.set(k, v)
     if not a.fresh:
         history(s)

@@ -12,10 +12,12 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from .. import challenges as ch
+from .. import iq
 from .. import training as tr
 from ..drills import CHECK, DRILLS, TRAINING
 from ..drills.base import Ctx, Options, T, dim, dressed, label, panel
 from . import skin as sk
+from .chart import draw_curve
 from .sounds import silent
 
 
@@ -283,6 +285,43 @@ class Check(Plan):
                 "rows": [(DRILLS[l.drill].name, f"{r['net']:.0f}", f"{r['correct']} of {r['trials']} right") for l, r in self.done]}
 
 
+class IQ(Plan):
+    """The IQ-style test, for fun."""
+    strict = True
+    title = "IQ-style test"
+
+    def __init__(self, store):
+        super().__init__(store)
+        self.given = False
+
+    def next(self):
+        if self.given:
+            return None
+        self.given = True
+        return Leg("iq", 0, DRILLS["iq"].seconds, "iq", iq.KEY, adaptive=False)
+
+    def after(self, leg, r, hz):
+        super().after(leg, r, hz)
+        self.before = self.store.runs(modes=("iq",), key=iq.KEY)
+        self.est = iq.estimate([c == "1" for c in r["detail"]["right"]])
+        r["detail"].update(mean=self.est["mean"], sd=self.est["sd"])
+        self._save(leg, r, hz, score=self.est["iq"])
+
+    def summary(self):
+        e, r = self.est, self.done[0][1]
+        m, sd = e["mean"], e["sd"]
+        (a, b), (c, d) = iq.spread(m, sd), iq.spread(m, sd, 2)
+        big = "85 or lower" if e["iq"] <= 85 else "145 or higher" if e["iq"] >= 145 else str(e["iq"])
+        pc = iq.over(m, sd, 130) * 100
+        rows = [("68% chance your IQ is", f"{a} to {b}", f"95% chance: {c} to {d}"),
+                ("Chance it's 130 or more", f"{pc:.0f}%" if pc >= 1 else "under 1%", "about what Mensa asks for"),
+                ("Right", f"{r['correct']} of {r['trials']}", f"{r['detail']['answered']} answered, {r['seconds'] // 60:.0f}:{r['seconds'] % 60:02.0f} used")]
+        if self.before:
+            rows.append(("First try", f"{self.before[0]['score']:.0f}", "the fairest one: practice raises scores"))
+        return {"title": "IQ-style test: your score here", "big": big, "sub": "One short, unproven test can't pin down your IQ. The curve shows where it probably is.",
+                "rows": rows, "curve": (m, sd, e["iq"])}
+
+
 class Stage(QWidget):
     closed = Signal()
     cooldown = Signal()
@@ -521,10 +560,14 @@ class Stage(QWidget):
         label(p, QRectF(0, h * .1, w, 50 * u), s["title"], 30 * u, color=dim(.8))
         label(p, QRectF(0, h * .16, w, 130 * u), ("★ " if s.get("star") else "") + s["big"], 100 * u, True)
         label(p, QRectF(w * .05, h * .16 + 135 * u, w * .9, 46 * u), s["sub"], 27 * u)
-        rows = s["rows"][-9:]
-        bw, rh = min(w * .86, 860 * u), min(52 * u, 385 * u / max(1, len(rows)))
+        rows, top, room = s["rows"][-9:], .4, 385
+        if "curve" in s:
+            rows, top, room = s["rows"], .665, 150
+            cw = min(w * .86, 900 * u)
+            draw_curve(p, QRectF((w - cw) / 2, h * .355, cw, 290 * u), *s["curve"], 21 * u)
+        bw, rh = min(w * .86, 860 * u), min(52 * u, room * u / max(1, len(rows)))
         for i, (a, b, c) in enumerate(rows):
-            y = h * .4 + i * rh
+            y = h * top + i * rh
             x = (w - bw) / 2
             p.fillRect(QRectF(x, y + rh - 1, bw, 1), T().accent())
             left, right = Qt.AlignLeft | Qt.AlignVCenter, Qt.AlignRight | Qt.AlignVCenter

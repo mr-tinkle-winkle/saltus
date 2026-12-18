@@ -20,6 +20,7 @@ from . import skin as sk
 from .parts import set_moving
 from .shell import Shell
 from .sitter import Sitter
+from ..totals import cuts
 from .sounds import LETTER_DIR, Sound
 from .stage import Fixed, Practice, Stage
 
@@ -52,6 +53,7 @@ class Window(QMainWindow):
         self.friends = Friends(store)
         self.sound = Sound(store, self)
         self.setWindowTitle("Saltus")
+        cuts(store)                            # notes which version of each drill is in use from now on
         QApplication.instance().applicationStateChanged.connect(lambda st: self.sound.awake(st == Qt.ApplicationActive))
         self.setMinimumSize(1080, 715)
         self.resize(1240, 820)

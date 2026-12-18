@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.4: fixes a black screen at the end of drills, and simplifies field of view.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.4.0: Total scores on the Progress page, and a for-fun IQ-style test.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -70,6 +70,10 @@ has enough contrast, and that it draws with no history and with a lot.
 - The stage photographs the canvas to cross-fade, and that paints it. It must happen while the drill still exists (`_leg_done`).
   0.3.2 and 0.3.3 got this wrong and ended every drill on a black screen; tests had animations off. Keep one test with them on.
 - Field of view has no decoys and its mask is the same gray blot everywhere: he took the old mask's shapes for answers.
+- Totals are a chained index, not an average of levels (see the top of `totals.py`). When a drill's `rev` goes up, `cuts()` notes the
+  time and that drill starts a new baseline from there.
+- `iq.py`: puzzles are checked to have one answer under every sensible reading, and options are balanced so they give nothing away.
+  There are no norms, so never show the score without its curve (`draw_curve`). He asked for that. Change `KEY` if puzzles or scoring change.
 - Whose turn it is and how it went are shown the same way everywhere (`Drill.cues`, `cue()`, `show()`, `draw_cue`): outlined
   label = just watch, filled label = your turn, then Right / Wrong / Too slow plus a coloured edge that fades. A new drill
   that moves on by itself needs `cues`. N-back holds each result for 0.6 s (`VERDICT`) and says when a match was missed.

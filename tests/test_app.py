@@ -13,7 +13,7 @@ from saltus import qt_ui_kit as kit
 from saltus.drills import CHECK, TRAINING
 from saltus.gui import skin as sk
 from saltus.gui.app import PAGES, Window, load_theme
-from saltus.gui.stage import Check, Fixed, Practice
+from saltus.gui.stage import IQ, Check, Fixed, Practice
 from saltus.store import Store
 
 
@@ -259,3 +259,23 @@ def test_everything_reaches_its_results_with_animations_on(win, make, monkeypatc
     win.stage._choose(0)
     QTest.qWait(40)
     assert not bad
+
+
+def test_iq_test_from_start_to_score(win):
+    win.store.set("animations", True)
+    win.run(lambda: IQ(win.store))
+    QTest.qWait(300)
+    QTest.keyClick(win.stage, Qt.Key_Space)
+    d = win.stage.drill
+    d.given = [q["right"] if i < 20 else None for i, q in enumerate(d.paper)]
+    d.t0 -= 60
+    QTest.keyClick(win.stage, Qt.Key_Return)
+    QTest.qWait(30)
+    QTest.keyClick(win.stage, Qt.Key_Return)
+    QTest.qWait(120)
+    assert win.stage.state == "summary"
+    r = win.store.runs(modes=("iq",))[0]
+    assert r["correct"] == 20 and 90 < r["detail"]["mean"] < 115 and 8 < r["detail"]["sd"] < 14
+    win.stage.leave()
+    win.open_page("Challenges")
+    assert not win.store.runs(modes=("practice",))

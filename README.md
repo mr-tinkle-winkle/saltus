@@ -61,6 +61,20 @@ or keeps one set whatever the theme.
 
 It plays through `pw-play`. If you hear nothing, run `saltus --sound-test`.
 
+## Totals
+
+**Progress > Total** combines related drills into one score: everything, one group, or the Gaming and Debating sets. It
+starts at 100 and moves by how much harder your levels get, averaged over the drills in it, so trying something new never
+lowers it. `saltus/totals.py` has the details.
+
+## The IQ-style test
+
+At the bottom of **Challenges**, for fun: 35 picture puzzles in 25 minutes, the format of Mensa Norway's online test with
+original puzzles, new each time. The score comes from a standard test model, but the difficulties in it are judgements.
+Nobody has been measured on these puzzles, so it shows a curve of where your IQ probably is rather than
+one number. The curve also allows for picture puzzles being only part of what a full IQ test covers. Friends only see it if you
+say so.
+
 ## Rest
 
 Nine exercises: paced breathing, counting breaths, open sitting, body scan, tense and release, soft focus, an eye

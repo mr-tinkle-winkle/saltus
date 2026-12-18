@@ -70,8 +70,9 @@ class Friends:
         if not self.ready:
             return None
         self.folder.mkdir(parents=True, exist_ok=True)
+        shares_iq = bool(self.store.get("share_iq", False))
         shares_rest = bool(self.store.get("share_rest", False))
-        rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device) if r["mode"] != "rest" or shares_rest]
+        rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device) if (r["mode"] != "rest" or shares_rest) and (r["mode"] != "iq" or shares_iq)]
         path = self.folder / self.my_file()
         data = {"saltus": 1, "name": self.name, "device": self.store.device, "updated": time.time(), "cols": COLS, "runs": rows}
         # Syncthing skips its own temporary-file names, so a half-written file is never sent

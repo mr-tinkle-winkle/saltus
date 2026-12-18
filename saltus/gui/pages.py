@@ -10,15 +10,17 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
 
 from .. import __version__
 from .. import challenges as ch
+from .. import iq
 from .. import qt_ui_kit as kit
 from .. import training as tr
 from ..drills import CHECK, DRILLS, GROUPS, TRAINING
 from ..rest import BREATHS, EXERCISES
 from . import skin as sk
-from .chart import Chart, Spark
+from .chart import Bell, Chart, Spark
 from .parts import Button, Card, Choice, Page, Table, clear, grid, row, text
 from .sitter import SOUNDS
-from .stage import Check, Fixed, Practice, usable
+from ..totals import SETS, cuts, totals
+from .stage import IQ, Check, Fixed, Practice, usable
 
 SCREENS = ("match", "dark", "light", "contrast")
 
@@ -173,6 +175,26 @@ class ChallengesPage(Page):
                     h.addWidget(btn)
                 line.lay.addLayout(h)
                 self.box.addWidget(line)
+        self.box.addSpacing(6)
+        self.box.addWidget(text("For fun", 17, True))
+        tries = s.runs(modes=("iq",), key=iq.KEY)
+        c = Card(margins=20, spacing=8)
+        c.lay.addLayout(row(text("IQ-style test", 19, True, wrap=False), None,
+                            text(f"First try: {tries[0]['score']:.0f}" if tries else "Not taken yet", 15, True, wrap=False)))
+        c.add(text(f"{iq.COUNT} picture puzzles in {iq.MINUTES} minutes, in the same format as Mensa Norway's online test but with our own puzzles, new every time.", 13, faded=True))
+        c.add(text("The score is a rough guess, so it comes with a curve of where your IQ probably is. A real IQ test is scored against thousands of people, and nobody has been measured on this one. "
+                   "Your first try means the most, because practice raises scores. It's also practice for the Patterns task in the Transfer check, so if you want a clean baseline there, take that first.", 13, faded=True))
+        if tries:
+            x = tries[0]["detail"]
+            a, b = iq.spread(x["mean"], x["sd"])
+            c.add(Bell(x["mean"], x["sd"], tries[0]["score"]), text(f"From your first try: a 68% chance your IQ is between {a} and {b}.", 14, True))
+        if len(tries) > 1:
+            c.add(text("Later tries: " + ", ".join(f"{r['score']:.0f}" for r in tries[1:][-8:]), 13))
+        share = kit.CustomCheckBox("Let friends see my scores")
+        share.setChecked(bool(s.get("share_iq", False)))
+        share.toggled.connect(lambda on: (s.set("share_iq", bool(on)), self.win.share()))
+        c.lay.addLayout(row(Button("Take it again" if tries else "Start, 25 minutes", lambda: self.win.run(lambda: IQ(s))), share, None))
+        self.box.addWidget(c)
 
 
 RANGES = (("30 days", 30), ("90 days", 90), ("1 year", 365), ("All", None))
@@ -184,6 +206,8 @@ class ProgressPage(Page):
         self.win = win
         s = win.store
         self.what = kit.CustomComboBox()
+        for k, (n, _ids) in SETS.items():
+            self.what.addItem(f"Total: {n.lower()}", ("total", k))
         self.what.addItem(ch.GAUNTLET.name, ("challenge", ch.GAUNTLET.id))
         self.what.addItem("Daily", ("daily", ""))
         for d in TRAINING:
@@ -211,8 +235,7 @@ class ProgressPage(Page):
         self.lay.addWidget(self.note)
         self.table_box = QVBoxLayout()
         self.lay.addLayout(self.table_box)
-        latest = [r["drill"] for r in s.runs(modes=tr.TRAIN_MODES)][-1:]
-        self.show_drill("drill", s.get("progress_drill") or (latest[0] if latest else TRAINING[0].id))
+        self.show_drill(*s.get("progress_what", ("total", "all")))
         for c in (self.what, self.device, self.friend):
             c.currentIndexChanged.connect(lambda *_: self.redraw())
         self.range.changed.connect(lambda *_: self.redraw())
@@ -243,15 +266,17 @@ class ProgressPage(Page):
     def redraw(self):
         s = self.win.store
         kind, key = self.what.currentData()
+        s.set("progress_what", [kind, key])
         days = RANGES[self.range.index][1]
         since = time.time() - days * 86400 if days else 0
         dev = None if self.device.currentText() == "All devices" else self.device.currentText()
         who = self.friend.currentText() if self.friend.currentIndex() > 0 else None
         theirs = self.win.friends.people().get(who, []) if who else []
         lower, fmt, extra = False, lambda v: f"{v:.0f}", ""
+        if kind == "total":
+            return self.draw_total(key, s.runs(device=dev), since, who, theirs)
         if kind == "drill":
             d = DRILLS[key]
-            s.set("progress_drill", key)
             lower, fmt = d.lower_better, d.fmt
             pick = lambda rs, m: [(r["ts"], r["value"], {"note": f"{r['correct']} of {r['trials']} right" if not d.blocks else ""})        # noqa: E731
                                   for r in rs if r["drill"] == key and r["mode"] == m and r["value"] is not None and r["ts"] >= since]
@@ -291,6 +316,7 @@ class ProgressPage(Page):
                 return out
             main = pts(s.runs(device=dev))
             series = [{"name": s.get("player_name") or "You", "points": main}] + ([{"name": who, "points": pts(theirs)}] if who else [])
+        self.chart.setMinimumHeight(340)
         self.chart.set_data(series, fmt, lower, "Nothing in this range yet. Play it once and it shows up here.")
         self.note.setText(extra)
         self.note.setVisible(bool(extra))
@@ -308,6 +334,52 @@ class ProgressPage(Page):
         if self.as_table.isChecked():
             rows = sorted(((t, sr["name"], fmt(v), "PR" if m.get("star") else m.get("note", "")) for sr in series for t, v, m in sr["points"]), reverse=True)[:200]
             self.table_box.addWidget(Table(("When", "Line", "Result", ""), [(f"{dt.datetime.fromtimestamp(t):%Y-%m-%d %H:%M}", a, b, c_) for t, a, b, c_ in rows], (2, 2, 2, 3)))
+
+
+    def draw_total(self, key, runs, since, who, theirs):
+        """One score for several drills.  See saltus/totals.py for what it means."""
+        got = totals(runs, key, cuts(self.win.store))
+        fmt = lambda v: f"{v:.0f}"                                             # noqa: E731
+        pts = [p for p in got["points"] if p[0] >= since]
+        if got["points"] and pts and len(pts) < len(got["points"]):            # start the range from where you stood
+            before = got["points"][len(got["points"]) - len(pts) - 1]
+            pts = [(max(since, before[0]), before[1], set())] + pts
+        series = [{"name": n, "points": [(t, v[n], {"quiet": n != "Total" and n not in ran}) for t, v, ran in pts if n in v]} for n in got["lines"]]
+        if who:
+            series.append({"name": who, "points": [(t, v["Total"], {}) for t, v, _ in totals(theirs, key)["points"] if t >= since]})
+        ids = SETS[key][1]
+        joined = [d for d in ids if got["runs"][d] >= 2]
+        self.chart.setMinimumHeight(420)
+        self.chart.set_data(series, fmt, False, "Do any of these drills twice and your total starts here." if not got["points"] else "Nothing in this range yet.", together=True)
+        waiting = [DRILLS[d].name + (" (1 more run)" if got["runs"][d] else "") for d in ids if d not in joined]
+        extra = "You start at 100. Every drill gets harder in equal steps, so 110 means about 10 steps harder than where you started, averaged over what's on the chart. Trying a new drill never lowers it."
+        if who:
+            extra += f" {who} starts at 100 too, so this compares how much you've each improved, not who is better."
+        if waiting:
+            extra += "\n\nEach drill joins on its second run. Not in yet: " + ", ".join(waiting) + "."
+        self.note.setText(extra)
+        self.note.setVisible(True)
+        clear(self.tiles)
+        if pts:
+            first, last = pts[0][1], pts[-1][1]
+            week = next((v for t, v, _ in reversed(got["points"]) if t < time.time() - 7 * 86400), None)
+            sign = lambda x: f"{x:+.0f}" if abs(x) >= .5 else "no change"      # noqa: E731
+            facts = [("Total", fmt(last["Total"])), ("Since you started", sign(last["Total"] - 100))]
+            if week:
+                facts.append(("Last 7 days", sign(last["Total"] - week["Total"])))
+            moves = {n: last[n] - first.get(n, 100) for n in got["lines"][1:]}
+            if len(moves) > 1:
+                top, low = max(moves, key=moves.get), min(moves, key=moves.get)
+                if moves[top] >= .5:
+                    facts.append(("Up the most", f"{top} {sign(moves[top])}"))
+                if moves[low] < moves[top] - .5:
+                    facts.append(("Furthest behind", f"{low} {sign(moves[low])}"))
+            for k, v in facts:
+                self.tiles.addWidget(Card(margins=12, spacing=2).add(text(k, 12, faded=True, wrap=False), text(v, 20 if len(v) < 14 else 15, True, wrap=False)), 1)
+        clear(self.table_box)
+        if self.as_table.isChecked() and pts:
+            self.table_box.addWidget(Table(["When"] + got["lines"], [[f"{dt.datetime.fromtimestamp(t):%b %d, %H:%M}"] + [fmt(v[n]) if n in v else "" for n in got["lines"]] for t, v, _ in reversed(pts[-200:])],
+                                           [2] + [1] * len(got["lines"])))
 
 
 class CheckPage(Page):
@@ -634,7 +706,7 @@ class SettingsPage(Page):
         field(g, "Your name", self.name)
         self.folder = text(s.get("friends_folder") or "Not chosen yet", 14, wrap=False)
         g.lay.addLayout(row(*self._labelled("Shared folder"), self.folder, None, Button("Choose…", self.choose_folder, 13, height=34), Button("Stop sharing", self.stop, 13, height=34)))
-        g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included. Rest is left out unless you tick the box below.", 13, faded=True))
+        g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included. Rest is left out unless you tick the box below, and so is the IQ-style test unless you allow it on the Challenges page.", 13, faded=True))
         check(g, "Share my Rest time too", "share_rest", False, win.share)
         g = group("This device")
         self.device = kit.CustomLineEdit(s.device)

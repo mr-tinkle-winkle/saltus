@@ -10,6 +10,7 @@ LETTERS = "CHKLQRST"
 
 
 class NBack(Drill):
+    rev = 2
     id, name, group = "nback", "Dual n-back", "Memory"
     blurb = "Hold two moving streams in mind and keep updating them."
     how = ["A square lights up and a letter is spoken, again and again.",
