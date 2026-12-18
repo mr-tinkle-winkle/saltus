@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.1: plain wording in the reasoning drills.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-17: 0.3.2: softer drill screens, reworked stop signal, labelled answers.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -64,6 +64,12 @@ has enough contrast, and that it draws with no history and with a lot.
 - **Reasoning text must make sense to anyone on first read.** He found "the stove is packed" and "the path is marked" harder to
   decode than the logic. Say plainly what is happening, avoid trade words, and name the subject in every `why` and `rebut`,
   because those are shown before or without the claim. `tests/test_argue.py` checks part of this.
+- **Drill screens are soft on purpose** (`PLAIN`, `LIT`, `GOOD` in `drills/base.py`). Black and white left him with after-images that hid
+  the next thing. By default the screen follows how light the theme is, and the stage cross-fades in and out. Don't put
+  large areas of text colour on screen: use `lit()`.
+- Stop signal: 8 arrows with no rings measure your own speed, then anything over 1.4x that counts as waiting. Losing to the ring is never shown as
+  a mistake, because the staircase aims for half.
+- Reasoning drills ignore answers in the first half second: a leftover double click used to answer the next question.
 - **Don't use Qt's audio classes.** QSoundEffect was silent on his machine in 0.1-0.2, though it played in the sandbox through
   both PulseAudio and PipeWire 1.6.12. Jeeves and Afterglow use pw-play, so `saltus/mixer.py` does too: its own process
   (drawing can't make it stutter), one open stream, 20-30 ms from command to sound. It needs `--raw`.

@@ -27,7 +27,7 @@ class Challenge:
         return f"{score:.0f}" if self.kind == "gauntlet" else f"{score:.0f} points"
 
 
-GAUNTLET = Challenge("gauntlet-3", "The Gauntlet", "Five drills, one minute each, one score.", kind="gauntlet", legs=(
+GAUNTLET = Challenge("gauntlet-4", "The Gauntlet", "Five drills, one minute each, one score.", kind="gauntlet", legs=(
     ("ufov", 40, 60), ("relational", 30, 60), ("switch", 36, 60), ("rotation", 30, 60), ("flaws", 30, 60)))
 
 CHALLENGES: list[Challenge] = [GAUNTLET]
@@ -38,7 +38,7 @@ for d in TRAINING:
         CHALLENGES.append(Challenge(f"{d.id}-climb-{d.rev}", "Climb", "Harder with every one you get. Three misses and it's over.", ((d.id, 6, 0),), "climb"))
 for n in (2, 3, 4, 5):
     CHALLENGES.append(Challenge(f"nback-{n}-1", f"{n}-back", f"One block at exactly {n}-back. Share of matches caught cleanly.", (("nback", (n - 1) * 12, 1),), "block"))
-CHALLENGES.append(Challenge("stop-1", "Brake test", "Two minutes. How fast can you cancel a move?", (("stop", 40, 120),), "block", True))
+CHALLENGES.append(Challenge("stop-2", "Brake test", "Two minutes. How fast can you cancel a move?", (("stop", 40, 120),), "block", True))
 BY_ID = {c.id: c for c in CHALLENGES}
 
 # what can be fair for everyone: no sound needed, nothing that depends on how long you've trained

@@ -222,7 +222,17 @@ class Drill:
 
 # Drills are drawn in one plain look whatever the theme, so scores stay comparable.  Screens around
 # them (cue cards, summaries, charts) are drawn inside ``with dressed(skin):`` and follow the theme.
-PLAIN = {"dark": kit.presets.dark(), "light": kit.presets.light()}
+# Both are well short of black on white: hard contrast leaves after-images when things flash, and those hide what
+# comes next.  "contrast" is the old pure black and white, for anyone who wants it.
+PLAIN = {
+    "dark": kit.Style(window="#202225", base="#26282c", surface="#2b2e32", accent="#373b40", secondary="#4b5057", border="#595f67",
+                      outline="#8b919a", text="#c8cbd0", text_outline="#202225", danger="#e2716f"),
+    "light": kit.Style(window="#d3d0c9", base="#cbc8c1", surface="#c6c3bb", accent="#b9b6ae", secondary="#a6a39b", border="#8c8983",
+                       outline="#56544f", text="#2e2f33", text_outline="#d3d0c9", danger="#a82f35"),
+    "contrast": kit.presets.dark(),
+}
+LIT = {"dark": "#98a1ab", "light": "#626a74"}           # big filled shapes: calmer than the text colour
+GOOD = {"dark": "#3d6a4e", "light": "#93bd9c"}
 _screen = ["dark"]
 _dress: list = []
 
@@ -245,6 +255,24 @@ class dressed:
 
 def T():
     return kit.Theme(_dress[-1].kit_style if _dress else PLAIN[_screen[0]])
+
+
+def lit() -> QColor:
+    """For large areas that light up."""
+    return QColor(LIT.get(_screen[0]) or T().text())
+
+
+def good_fill() -> QColor:
+    return QColor(GOOD.get(_screen[0]) or T().text())
+
+
+def is_light() -> bool:
+    return _screen[0] == "light"
+
+
+def blend(a, b, k: float) -> QColor:
+    a, b = QColor(a), QColor(b)
+    return QColor.fromRgbF(*[x * (1 - k) + y * k for x, y in zip(a.getRgbF()[:3], b.getRgbF()[:3])])
 
 
 def dim(a: float = 0.55) -> QColor:
@@ -357,13 +385,18 @@ class Options:
             if _dress:
                 ink = _dress[-1].button(p, r, float(hover), False, i == 0, False)
             else:
-                fill = T().text() if good else T().secondary() if hover else T().accent()
+                fill = good_fill() if good else T().secondary() if hover else T().accent()
                 panel(p, r, fill, T().danger() if bad else T().border(), width=2.5 if bad else 1.2)
                 ink = kit.contrast_text(fill)
             num = QColor(ink)
             num.setAlphaF(0.6)
             label(p, QRectF(r.x() + px * .5, r.y(), px * 1.2, r.height()), str(i + 1), px * .8, color=num)
-            label(p, QRectF(r.x() + px * 1.9, r.y() + 3, r.width() - px * 2.6, r.height() - 6), t, px, color=ink,
+            tag = "" if right is None or r.width() < px * 14 else "Your answer" if bad else "Right answer" if good and chosen != i else ""
+            room = px * 5.2 if tag else 0
+            if tag:
+                label(p, QRectF(r.right() - room - px * .4, r.y(), room, r.height()), tag, px * .72, True,
+                      T().danger() if bad else ink, Qt.AlignRight | Qt.AlignVCenter)
+            label(p, QRectF(r.x() + px * 1.9, r.y() + 3, r.width() - px * 2.6 - room, r.height() - 6), t, px, color=ink,
                   align=Qt.AlignVCenter | Qt.AlignLeft, fit=True)
 
     def hit(self, x, y) -> "int | None":

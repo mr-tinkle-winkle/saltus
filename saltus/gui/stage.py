@@ -186,6 +186,8 @@ def facts(d, r) -> list:
         out.append(("Extra time when the rule changes", f"{x['switch_cost_ms']} ms", ""))
     if "stopped" in x:
         out.append(("Stopped in time", x["stopped"], "about half is the aim"))
+        if x.get("too_slow"):
+            out.append(("Too slow", str(x["too_slow"]), "waiting for the ring"))
     if "typical_error" in x:
         out.append(("Typical error", d.fmt(x["typical_error"]), ""))
     if "false_alarms" in x:
@@ -295,6 +297,7 @@ class Stage(QWidget):
         self.since = 0.0
         self.offset = 0.0
         self.mouse = QPointF(-1, -1)
+        self.fade, self.fade_at = None, 0.0
         self.buttons = Options([])
         self.swaps: list[float] = []
         self.retry = None
@@ -328,6 +331,10 @@ class Stage(QWidget):
         self.setFocus()
 
     def _enter(self, state) -> None:
+        self.fade = None
+        if (state == "run") != (self.state == "run") and self.state != "idle" and state != "idle" and self.isVisible() and self.store.get("animations", True):
+            self.fade = self.canvas.grab()                 # cross-fade between the theme and the plain drill screen
+            self.fade_at = self.clock()
         self.state, self.since = state, self.clock()
         self.canvas.setCursor(Qt.BlankCursor if state == "run" and self.drill.id in ("stop", "switch", "nback", "rhythm") else Qt.ArrowCursor)
         self.timer.start(16)
@@ -416,6 +423,17 @@ class Stage(QWidget):
             with dressed(sk.current()) as skin:
                 self._backdrop(p, w, h, skin)
                 getattr(self, "_draw_" + self.state)(p, w, h, min(w, h) / 1000)
+        self._cross_fade(p, w, h)
+
+    def _cross_fade(self, p, w, h) -> None:
+        if self.fade is not None:
+            k = 1 - (self.clock() - self.fade_at) / .22
+            if k <= 0:
+                self.fade = None
+            else:
+                p.setOpacity(k)
+                p.drawPixmap(QRectF(0, 0, w, h), self.fade, QRectF(self.fade.rect()))
+                p.setOpacity(1)
 
     def _backdrop(self, p, w, h, skin) -> None:
         key = (w, h, skin.id, skin.v)

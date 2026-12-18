@@ -8,7 +8,7 @@ import statistics
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPen
 
-from .base import Drill, T, dim, draw_shape, label, panel
+from .base import Drill, T, dim, draw_shape, label, lit, panel
 
 
 class Reproduce(Drill):
@@ -99,7 +99,7 @@ class Interval(Reproduce):
     def draw(self, p, w, h):
         u, c = min(w, h) / 1000, QPointF(w / 2, h * .43)
         on = self.phase in ("show", "hold")
-        draw_shape(p, "circle", c, 120 * u, on, T().text() if on else T().border(), 3 * u)
+        draw_shape(p, "circle", c, 120 * u, on, lit() if on else T().border(), 3 * u)
         t = {"show": "Feel this", "ready": "Now hold space for as long", "hold": "Holding"}.get(self.phase)
         if t:
             label(p, QRectF(0, h * .66, w, 50 * u), t, 28 * u, color=dim(.8))
@@ -256,7 +256,7 @@ class Rhythm(Reproduce):
         u, c = min(w, h) / 1000, QPointF(w / 2, h * .4)
         on = self.phase == "listen" and any(0 <= self.since - t - self.LEAD < .12 for t in self.times) or \
             self.phase == "tap" and self.taps and self.now - self.taps[-1] < .09
-        draw_shape(p, "circle", c, 105 * u, on, T().text() if on else T().border(), 3 * u)
+        draw_shape(p, "circle", c, 105 * u, on, lit() if on else T().border(), 3 * u)
         if self.phase in ("listen", "ready", "tap"):
             label(p, QRectF(0, h * .6, w, 50 * u), f"Your turn  ({len(self.taps)}/{len(self.times)})" if self.phase == "tap" else "Listen", 28 * u, color=dim(.8))
         elif self.phase == "feedback":

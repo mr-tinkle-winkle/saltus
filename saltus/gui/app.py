@@ -5,7 +5,7 @@ import signal
 import sys
 
 from PySide6.QtCore import QFileSystemWatcher, Qt, QTimer
-from PySide6.QtGui import QIcon, QKeySequence, QShortcut
+from PySide6.QtGui import QColor, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget, QWidget
 
 from .. import challenges as ch
@@ -27,12 +27,20 @@ PAGES = [("Train", P.TrainPage), ("Drills", P.DrillsPage), ("Challenges", P.Chal
          ("Check", P.CheckPage), ("Rest", P.RestPage), ("Friends", P.FriendsPage), ("Settings", P.SettingsPage)]
 
 
+def pick_screen(store: Store) -> None:
+    """The drills' own screen.  "match" follows how light the theme is, so going in and out isn't a flash."""
+    want = store.get("drill_screen", "match")
+    if want == "match":
+        want = "light" if QColor(sk.current().kit_style.window).lightnessF() > .5 else "dark"
+    set_screen(want)
+
+
 def load_theme(store: Store) -> sk.Skin:
     name = store.get("ui_theme", sk.DEFAULT)
     if store.get("theme") == "light" and store.get("drill_screen") is None:
         store.set("drill_screen", "light")              # 0.1 had one dark / light switch for everything
     skin = sk.use(name, int((store.get("theme_variants", {}) or {}).get(name, 0)))
-    set_screen(store.get("drill_screen", "dark"))
+    pick_screen(store)
     set_moving(store.get("animations", True))
     return skin
 
@@ -123,7 +131,7 @@ class Window(QMainWindow):
 
     def apply_motion(self) -> None:
         set_moving(self.store.get("animations", True))
-        set_screen(self.store.get("drill_screen", "dark"))
+        pick_screen(self.store)
 
     # ---- the Train page
     def _act(self, a: str) -> None:

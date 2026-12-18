@@ -20,6 +20,8 @@ from .parts import Button, Card, Choice, Page, Table, clear, grid, row, text
 from .sitter import SOUNDS
 from .stage import Check, Fixed, Practice, usable
 
+SCREENS = ("match", "dark", "light", "contrast")
+
 
 def ago(ts) -> str:
     d = (dt.date.today() - dt.date.fromtimestamp(ts)).days
@@ -684,10 +686,10 @@ class SettingsPage(Page):
         self.look.changed.connect(lambda i: win.set_theme(sk.current().id, i))
         g.lay.addLayout(row(text(f"{sk.current().name} comes in:", 14, wrap=False), self.look, None))
         check(g, "Animations", "animations", True, win.apply_motion)
-        self.screen_ = Choice(["Dark", "Light"], 1 if s.get("drill_screen") == "light" else 0)
-        self.screen_.changed.connect(lambda i: (s.set("drill_screen", "light" if i else "dark"), win.apply_motion()))
+        self.screen_ = Choice(["Match the theme", "Dark", "Light", "High contrast"], max(0, SCREENS.index(s.get("drill_screen", "match")) if s.get("drill_screen", "match") in SCREENS else 0))
+        self.screen_.changed.connect(lambda i: (s.set("drill_screen", SCREENS[i]), win.apply_motion()))
         g.lay.addLayout(row(text("Drill screen:", 14, wrap=False), self.screen_, None))
-        g.add(text("Drills look the same in every theme, so your scores stay comparable.", 13, faded=True))
+        g.add(text("Drills always use a plain look, so your scores stay comparable. High contrast is pure black and white.", 13, faded=True))
         g = group("Your data")
         g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
         self.lay.addWidget(text(f"Saltus {__version__}", 12, faded=True))

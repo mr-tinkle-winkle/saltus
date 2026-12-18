@@ -5,7 +5,7 @@ import statistics
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPen
 
-from .base import Drill, T, dim, draw_shape, label, panel
+from .base import Drill, T, dim, draw_shape, is_light, label, lit, panel
 
 
 class RuleSwitch(Drill):
@@ -63,7 +63,7 @@ class RuleSwitch(Drill):
         n = 2 if c["COUNT"] else 1
         for i in range(n):
             x = w / 2 + (i - (n - 1) / 2) * 260 * u
-            draw_shape(p, "square" if c["SHAPE"] else "circle", QPointF(x, h * .48), r, not c["FILL"], width=9 * u)
+            draw_shape(p, "square" if c["SHAPE"] else "circle", QPointF(x, h * .48), r, not c["FILL"], width=9 * u, color=lit())
         wrong = self.phase == "feedback" and not self.ok
         a, b = self.RULES[self.rule]
         for t, x, hit in ((f"←  {a}", w / 2 - 330 * u, not c[self.rule]), (f"{b}  →", w / 2 + 110 * u, c[self.rule])):
@@ -84,8 +84,11 @@ class RuleSwitch(Drill):
 class StopSignal(Drill):
     id, name, group = "stop", "Stop signal", "Control"
     blurb = "Cancel a move you've already started."
-    how = ["Press the way the arrow points, as fast as you can.", "If a ring appears around it, don't press anything.",
-           "The ring comes later as you get better. Missing about half of them is normal."]
+    rev = 2
+    how = ["Press the way the arrow points right away. Never wait to see if a ring is coming: most arrows don't get one.",
+           "If a ring does pop up, try to stop your finger before it presses.",
+           "The ring is late on purpose, so it will beat you about half the time. That isn't a mistake."]
+    WARM = 8                        # arrows with no rings, to find your own speed
     keys = "← →"
     unit, lower_better, smooth, climbable, sprintable, start_level, par = "ms", True, True, False, False, 40, 1
 
@@ -96,9 +99,16 @@ class StopSignal(Drill):
     def __init__(self, ctx):
         super().__init__(ctx)
         self.ssd, self.ssds, self.go_rt, self.stops, self.go_miss = .2, [], [], [0, 0], 0
-        self.queue: list = []
+        self.queue: list = [False] * self.WARM
+        self.limit, self.late = .8, 0
 
     def new_trial(self, rng, level):
+        if self.n == self.WARM:
+            # Slower than this is waiting for the ring, which would make the score meaningless
+            if self.go_rt:
+                self.limit = max(.42, min(.7, statistics.median(self.go_rt) * 1.4))
+            self.go_rt, self.go_miss = [], 0
+            self.ssd = max(.1, self.limit / 1.4 - .25)
         if not self.queue:                               # exactly 2 in every 8, never predictable
             self.queue = [True] * 2 + [False] * 6
             rng.shuffle(self.queue)
@@ -123,19 +133,24 @@ class StopSignal(Drill):
             self.ssds.append(self.ssd)
             self.stops[0] += ok
             self.stops[1] += 1
-            self.ssd = min(.8, self.ssd + .035) if ok else max(.03, self.ssd - .035)
+            self.ssd = min(self.limit - .05, self.ssd + .035) if ok else max(.03, self.ssd - .035)
         else:
             ok = said == self.right
             if ok:
                 self.go_rt.append(rt)
             else:
                 self.go_miss += 1
+            if ok and rt > self.limit:
+                ok, self.late = False, self.late + 1
         self.n += 1
         self.correct += ok
-        self.ok, self.note, self._hold = ok, "", .12 if ok else .35
+        beaten = self.stop and not ok
+        self.say = ("Stopped" if ok else "The ring won that one" if self.ring else "Pressed before the ring") if self.stop else \
+            "" if ok else "Too slow. Don't wait for the ring" if said is None or said == self.right else "Wrong way"
+        self.ok, self.note, self._hold = ok, "", .12 if ok and not self.stop else .5 if self.stop else .7
         self.go("feedback")
         if self.ctx.sound:
-            self.ctx.sound.play("right" if ok else "wrong")
+            self.ctx.sound.play("tap" if beaten else "right" if ok else "wrong")
 
     def key(self, k, text):
         if self.phase == "arrow" and k in (Qt.Key_Left, Qt.Key_Right):
@@ -150,13 +165,18 @@ class StopSignal(Drill):
         if self.phase == "fix":
             draw_shape(p, "circle", c, 7 * u)
             return
-        bad = self.phase == "feedback" and not self.ok
+        fb = self.phase == "feedback"
+        bad = fb and not self.ok and not self.stop
         s, d = 80 * u, 1 if self.right else -1
         p.setPen(QPen(T().danger() if bad else T().text(), 22 * u, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
         p.drawLine(c - QPointF(s * d, 0), c + QPointF(s * d, 0))
         p.drawPolyline([c + QPointF(s * .2 * d, -s * .7), c + QPointF(s * d, 0), c + QPointF(s * .2 * d, s * .7)])
         if self.ring:
             draw_shape(p, "circle", c, 165 * u, False, width=16 * u)
+        if fb and self.say:
+            label(p, QRectF(0, h * .72, w, 50 * u), self.say, 28 * u, color=dim(.85))
+        elif self.n < self.WARM:
+            label(p, QRectF(0, h * .72, w, 50 * u), "Warming up: no rings yet", 24 * u, color=dim(.6))
 
     def draw_feedback(self, p, w, h): ...
 
@@ -176,7 +196,7 @@ class StopSignal(Drill):
         r["level"] = None if v is None else (450 - v) / 3.5
         r["rt_ms"] = statistics.median(self.go_rt) * 1000 if self.go_rt else None
         r["net"] = 0 if v is None else max(0.0, min(1.5, (450 - v) / 200))
-        r["detail"].update(stopped=f"{self.stops[0]}/{self.stops[1]}")
+        r["detail"].update(too_slow=self.late, stopped=f"{self.stops[0]}/{self.stops[1]}")
         return r
 
 
@@ -235,8 +255,8 @@ class ColourClash(Drill):
         if self.phase == "gap":
             return
         r = QRectF(w / 2 - 250 * u, h * .38, 500 * u, 150 * u)
-        if self.boxed:
-            panel(p, r, T().surface(), T().text(), width=5 * u)
+        if self.boxed or is_light():
+            panel(p, r, "#2b2e32" if is_light() else T().surface(), ("#98a1ab" if is_light() else T().text()) if self.boxed else None, width=9 * u if is_light() else 5 * u)
         label(p, r, self.COLS[self.word][0], 100 * u, True, self.COLS[self.ink][1])
 
     def draw_feedback(self, p, w, h):

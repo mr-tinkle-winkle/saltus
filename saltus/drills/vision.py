@@ -10,6 +10,7 @@ from .base import Drill, T, cross, dim, draw_shape, label
 
 
 class FieldOfView(Drill):
+    rev = 2
     id, name, group = "ufov", "Field of view", "Vision"
     blurb = "Take in the center and the edge of your vision in one glance."
     how = ["Keep your eyes on the cross.", "An arrow flashes in the middle while a circle flashes somewhere around it.",

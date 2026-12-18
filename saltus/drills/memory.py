@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 
-from .base import Drill, T, dim, draw_shape, label, mark, panel
+from .base import Drill, T, blend, dim, draw_shape, label, mark, panel
+from .base import lit as lit_
 
 LETTERS = "CHKLQRST"
 
@@ -112,7 +113,9 @@ class NBack(Drill):
         for i in range(9):
             r = QRectF(ox + i % 3 * s + 6 * u, oy + i // 3 * s + 6 * u, s - 12 * u, s - 12 * u)
             lit = on and self.seq[0][self.i] == i
-            panel(p, r, T().text() if lit else T().surface(), T().border())
+            # eases in and out, so the eye isn't hit by a flash
+            k = max(0.0, min(1.0, self.since / .07, (.55 - self.since) / .12)) if lit else 0
+            panel(p, r, blend(T().surface(), lit_(), k), T().border())
             if lit and (self.ctx.extra.get("letters") or not (self.ctx.sound and self.ctx.sound.audible)):     # no sound: read it instead
                 label(p, r, LETTERS[self.seq[1][self.i]], 90 * u, True, T().window())
         label(p, QRectF(0, oy - 80 * u, w, 60 * u), f"{self.back}-back", 38 * u, True)
@@ -229,7 +232,7 @@ class ComplexSpan(Drill):
             for y in range(6):
                 for x in range(6):
                     r = QRectF(w / 2 + (x - 3) * s + 2, h * .42 + (y - 3) * s + 2, s - 4, s - 4)
-                    p.fillRect(r, T().text() if g[y][x] else T().surface())
+                    p.fillRect(r, lit_() if g[y][x] else T().surface())
             label(p, QRectF(0, h * .68, w, 50 * u), "Mirror image?", 28 * u)
             label(p, QRectF(0, h * .74, w, 50 * u), "←  no          yes  →", 26 * u, color=dim())
             p.fillRect(QRectF(w * .4, h * .82, w * .2 * max(0, 1 - self.since / self.late), 3), T().text())

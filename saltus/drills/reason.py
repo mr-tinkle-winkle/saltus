@@ -123,6 +123,10 @@ def relational(rng, n: int, mix: float = 0.2, spread: bool = False):
     return facts, q, {True: "Yes", False: "No", None: "Can't tell"}[ans], fam
 
 
+# nobody reads a question this fast: it's a second click left over from the last one
+TOO_SOON = .5
+
+
 class Relational(Drill):
     id, name, group = "relational", "Relational reasoning", "Reasoning"
     blurb = "Work out how things relate from a web of made-up words."
@@ -152,7 +156,7 @@ class Relational(Drill):
         self.deadline = max(6.0, (8 + 5 * n) * .99 ** level)
 
     def _say(self, i):
-        if i is not None and self.phase == "ask":
+        if i is not None and self.phase == "ask" and self.since > TOO_SOON:
             self.said = i
             ok = self.opts.texts[i] == self.ans
             self.answer(ok, "" if ok else f"The answer is “{self.ans}”." + (
@@ -207,7 +211,7 @@ class _Argued(Drill):
         self.deadline = max(9.0, self.limit * .987 ** level)
 
     def _say(self, i):
-        if i is not None and self.phase == "ask":
+        if i is not None and self.phase == "ask" and self.since > TOO_SOON:
             self.said = i
             self._log(i == self.item.answer)
             self.answer(i == self.item.answer, "" if i == self.item.answer else self.item.why, rt=self.since)

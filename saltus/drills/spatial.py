@@ -6,7 +6,8 @@ import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 
-from .base import Drill, Options, T, dim, label, panel
+from .. import qt_ui_kit as kit
+from .base import Drill, Options, T, dim, good_fill, label, panel
 
 # ---- rotation: the 24 ways to turn a cube
 ROTS = []
@@ -142,8 +143,8 @@ class Rotation(Drill):
         for t, x, me in (("←  same", w / 2 - 270 * u, False), ("mirrored  →", w / 2 + 20 * u, True)):
             r = QRectF(x, h * .77, 250 * u, 74 * u)
             good = fb and me == self.mirrored
-            panel(p, r, T().text() if good else T().accent(), T().danger() if fb and self.said == me and not good else T().border(), width=2)
-            label(p, r, t, 26 * u, color=T().window() if good else None)
+            panel(p, r, good_fill() if good else T().accent(), T().danger() if fb and self.said == me and not good else T().border(), width=2)
+            label(p, r, t, 26 * u, color=kit.contrast_text(good_fill()) if good else None)
 
 
 # ---- folding

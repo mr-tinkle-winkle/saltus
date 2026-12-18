@@ -44,7 +44,7 @@ def play(d, good, seconds, hz=120.0, rng=None):
         if d.reading:
             d.press(K.Key_Space)
         mark = (d.n, d.phase, d.pt, getattr(d, "i", 0), len(getattr(d, "given", ())), len(getattr(d, "chosen", ())), len(getattr(d, "typed", ())), len(getattr(d, "taps", ())))
-        if good is not None and d.since > .3 and mark != acted and d.phase != "feedback" and not (d.phase == "rules" and d.since < .7):
+        if good is not None and d.since > (.6 if d.group == "Reasoning" else .3) and mark != acted and d.phase != "feedback" and not (d.phase == "rules" and d.since < .7):
             acted = mark
             act(d, good, t, rng)
     return d.result()
@@ -263,3 +263,57 @@ def test_rhythm_is_loaded_before_it_starts(app):
         d.tick(d.now + .1)
     d.press(Qt.Key_Space)
     assert calls[2] == ("beat",)
+
+
+def test_a_leftover_click_does_not_answer_the_next_question(app):
+    for d_id in ("logic", "flaws", "assume", "relational"):
+        d = make(DRILLS[d_id], level=10)
+        d.begin(0.0)
+        d.tick(.2)
+        d.press(Qt.Key_1)
+        assert d.phase == "ask" and d.n == 0, d_id
+        d.tick(.8)
+        d.press(Qt.Key_1)
+        assert d.n == 1, d_id
+
+
+def test_drill_screens_are_readable_but_not_harsh(app):
+    from saltus.drills import base as b
+    def lum(c):
+        f = [x / 12.92 if x <= .04045 else ((x + .055) / 1.055) ** 2.4 for x in (c.redF(), c.greenF(), c.blueF())]
+        return .2126 * f[0] + .7152 * f[1] + .0722 * f[2]
+    def ratio(x, y):
+        x, y = sorted((lum(x), lum(y)), reverse=True)
+        return (x + .05) / (y + .05)
+    try:
+        for s in ("dark", "light"):
+            b.set_screen(s)
+            t = b.T()
+            assert 7 < ratio(t.text(), t.window()) < 12, s
+            assert 3 < ratio(b.lit(), t.surface()) < 7, s
+            assert ratio(b.kit.contrast_text(b.good_fill()), b.good_fill()) > 4.5 and ratio(t.danger(), t.surface()) > 3, s
+    finally:
+        b.set_screen("dark")
+
+
+def test_stop_signal_warms_up_then_spots_waiting(app):
+    d = make(DRILLS["stop"], level=40, seconds=90)
+    d.begin(0.0)
+    now, stops, rt = 0.0, 0, .35
+    while d.n < 40:
+        n = d.n
+        while d.phase != "arrow":
+            now += .01; d.tick(now)
+        t0, stop = now, d.stop
+        assert not (stop and n < d.WARM)
+        stops += stop
+        rt = .35 if n < 20 else .68                # quick at first, then hanging back for the ring
+        while d.phase == "arrow":
+            now += .01; d.tick(now)
+            if now - t0 >= rt and d.phase == "arrow" and not (stop and d.ring):
+                d.press(Qt.Key_Right if d.right else Qt.Key_Left)
+        if not stop:
+            assert d.ok == (n < 20), n
+        elif not d.ok:
+            assert "won" in d.say or "before" in d.say
+    assert stops == 8 and .45 < d.limit < .55 and d.late == 40 - 20 - sum(1 for _ in range(5)) and max(d.ssds) < d.limit
