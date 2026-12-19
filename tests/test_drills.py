@@ -391,3 +391,47 @@ def test_field_of_view_never_loops_on_slow_frames(app):
         if d.since > .3 and d.phase == "arrow": d.press(Qt.Key_Right)
         elif d.since > .3 and d.phase == "where": d.press(Qt.Key_W, "w")
     assert fixes <= 12 + 6 and d.voids <= 6
+
+
+def test_every_flash_is_covered_by_the_blots(app):
+    """By pixel: wherever the dot or arrow was, a blot at least as bright lands, with room for the eye to move."""
+    d = make(DRILLS["ufov"], level=30)
+    d.begin(0.0)
+    w, h = 1280, 800
+
+    def shot(phase):
+        d.phase = phase
+        d.now += 1
+        im = QImage(w, h, QImage.Format_RGB32)
+        im.fill(0)
+        p = QPainter(im); d.draw(p, w, h); p.end()
+        return im
+    d.size = (w, h)
+    empty, mask = shot("fix"), shot("mask")
+    for s in range(8):
+        for r in range(3):
+            d.spoke, d.ring = s, r
+            c, on = d.at(s, r), shot("flash")
+            hits = [(x, y) for x in range(int(c.x()) - 30, int(c.x()) + 31) for y in range(int(c.y()) - 30, int(c.y()) + 31)
+                    if on.pixelColor(x, y).lightness() > empty.pixelColor(x, y).lightness() + 20]
+            assert len(hits) > 500
+            for x, y in hits[::7]:
+                for dx, dy in ((0, 0), (16, 0), (-16, 0), (0, 16), (0, -16)):
+                    assert mask.pixelColor(x + dx, y + dy).lightness() >= on.pixelColor(x, y).lightness() - 2
+
+
+def test_a_redone_flash_is_still_wiped_first(app):
+    d = make(DRILLS["ufov"], level=60, hz=240.0)
+    d.begin(0.0)
+    t, masks, start, was = 0.0, [], 0, ""
+    while len(masks) < 2:
+        t += .05 if d.phase == "flash" else .004
+        d.tick(t)
+        d._painted = True
+        d.swapped(t)
+        if d.phase == "mask" and was != "mask":
+            start = t
+        if was == "mask" and d.phase != "mask":
+            masks.append((t - start, d.phase))
+        was = d.phase
+    assert masks[0][1] == "fix" and masks[1][1] == "arrow" and all(m[0] >= .44 for m in masks)

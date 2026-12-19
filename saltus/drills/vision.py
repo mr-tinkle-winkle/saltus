@@ -6,22 +6,23 @@ import statistics
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPen
 
-from .base import Drill, T, cross, dim, draw_shape, label
+from .base import lit, Drill, T, cross, dim, draw_shape, label
 
 
 class FieldOfView(Drill):
-    rev = 3
+    rev = 4
     id, name, group = "ufov", "Field of view", "Vision"
     cues = {"fix": (False, "Look at the middle"), "flash": (False, "Look at the middle"), "mask": (False, "Ignore the blots"),
             "arrow": (True, "Your turn"), "where": (True, "Your turn")}
     blurb = "Take in the center and the edge of your vision in one glance."
-    how = ["Keep your eyes on the cross.", "An arrow flashes in the middle while a circle flashes somewhere around it.",
-           "Gray blots then cover every spot. They mean nothing: they just wipe the after-image.",
+    how = ["Keep your eyes on the cross.", "An arrow flashes in the middle while one of the faint rings around it fills in.",
+           "Then every ring fills in. That means nothing: it just wipes the after-image.",
            "Answer which way the arrow pointed, then click where the circle was."]
     keys = "← → for the arrow, then click the spoke"
     unit, lower_better, choices, smooth, par, start_level = "ms", True, 16, True, 16, 10
     sprintable = False
     RINGS = (0.38, 0.66, 0.93)
+    DOT, BLOT, MASK = 21, 48, .45   # the blots are over twice the dot's size, so a small eye movement can't slide its after-image out
 
     @classmethod
     def value(cls, level):
@@ -33,7 +34,7 @@ class FieldOfView(Drill):
 
     def __init__(self, ctx):
         super().__init__(ctx)
-        self.actual, self.voids, self.redone = [], 0, False
+        self.actual, self.voids, self.redone, self.again = [], 0, False, False
         self.gaps, self.last = [], None
 
     @property
@@ -47,7 +48,7 @@ class FieldOfView(Drill):
         self.spoke = rng.randrange(8)
         self.ring = rng.randrange(3) if level >= 10 else rng.randrange(2)
         self.wait = rng.uniform(0.7, 1.3)
-        self.redone = False
+        self.redone = self.again = False
         self.said = None
         self.picked = None
         self.t_on = None
@@ -63,8 +64,14 @@ class FieldOfView(Drill):
     def step(self):
         if self.phase == "fix" and self.since >= self.wait:
             self.go("flash")
-        elif self.phase == "mask" and self.since >= 0.3:
-            self.go("arrow")
+        elif self.phase == "mask" and self.since >= self.MASK:
+            if self.again:                     # only now, so the spoiled flash is wiped as thoroughly as any other
+                self.again = False
+                self.spoke = (self.spoke + 3) % 8
+                self.right = not self.right
+                self.go("fix")
+            else:
+                self.go("arrow")
 
     def swapped(self, now):
         first = not self.shown
@@ -84,10 +91,7 @@ class FieldOfView(Drill):
             got = (now - self.t_on) * 1000
             if got > self.ms + 2.5 * self.frame + 4 and not self.redone and self.voids < 3 + self.n / 4:
                 self.voids += 1            # a dropped frame showed it for too long: do it again, uncounted
-                self.redone = True         # once only: never keep someone waiting for a perfect frame
-                self.spoke = (self.spoke + 3) % 8
-                self.right = not self.right
-                self.go("fix")
+                self.redone = self.again = True         # once only: never keep someone waiting for a perfect frame
                 return
             self.actual.append(got)
 
@@ -126,17 +130,21 @@ class FieldOfView(Drill):
     def draw(self, p, w, h):
         c, u = QPointF(w / 2, h / 2), min(w, h) / 1000
         ph = self.phase
+        if ph in ("fix", "flash"):             # every place the dot can be, and where the blots will land
+            for s in range(8):
+                for r in range(3):
+                    draw_shape(p, "circle", self.at(s, r), self.BLOT * u, False, T().accent(), 2 * u)
         if ph == "fix":
             cross(p, c, 16 * u)
         elif ph == "flash":
-            self.arrow(p, c, 26 * u, self.right)
-            draw_shape(p, "circle", self.at(self.spoke, self.ring), 21 * u)
+            self.arrow(p, c, 26 * u, self.right, lit())
+            draw_shape(p, "circle", self.at(self.spoke, self.ring), self.DOT * u, True, lit())
         elif ph == "mask":
-            # the same blot on every spot, so there's nothing in it to mistake for the answer
-            draw_shape(p, "circle", c, 52 * u, True, T().border())
+            # as bright as the flash, or its after-image would show through.  The same blot on every spot, so there's nothing in it to mistake for the answer
+            draw_shape(p, "circle", c, 62 * u, True, lit())
             for s in range(8):
                 for r in range(3):
-                    draw_shape(p, "circle", self.at(s, r), 30 * u, True, T().border())
+                    draw_shape(p, "circle", self.at(s, r), self.BLOT * u, True, lit())
         elif ph == "arrow":
             label(p, QRectF(0, h * .3, w, 50 * u), "Which way did the arrow point?", 28 * u)
             self.arrow(p, c - QPointF(110 * u, 0), 34 * u, False)
