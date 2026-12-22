@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from .. import qt_ui_kit as kit
@@ -172,6 +172,82 @@ class Card(Hover, QWidget):
         sk.current().card(p, QRectF(self.rect()).adjusted(1, 1, -1, -1), self.f if self.clickable else 0.0, self.hasFocus())
 
 
+class Avatar(QWidget):
+    """A round profile picture; a gif (or any animated picture) plays.  No picture: the name's first letter."""
+
+    def __init__(self, path=None, size=40, name=""):
+        super().__init__()
+        self.setFixedSize(size, size)
+        self.name, self.movie, self.pix = name, None, None
+        self.set_path(path)
+
+    def set_path(self, path) -> None:
+        from pathlib import Path
+        from PySide6.QtGui import QImage, QMovie
+        if self.movie is not None:
+            self.movie.stop()
+            self.movie.deleteLater()
+        self.movie = self.pix = None
+        if path and Path(path).is_file():
+            m = QMovie(str(path))
+            if m.isValid() and m.frameCount() > 1:
+                self.movie = m
+                m.setParent(self)
+                m.setCacheMode(QMovie.CacheAll)
+                m.frameChanged.connect(lambda _: self.update())
+                if self.isVisible():
+                    m.start()
+            else:
+                img = QImage(str(path))
+                if not img.isNull():
+                    self.pix = QPixmap.fromImage(img.scaled(self.width() * 3, self.height() * 3, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation))
+        self.update()
+
+    def showEvent(self, _):
+        if self.movie is not None:
+            self.movie.start() if self.movie.state() == self.movie.MovieState.NotRunning else self.movie.setPaused(False)
+
+    def hideEvent(self, _):
+        if self.movie is not None and self.movie.state() == self.movie.MovieState.Running:
+            self.movie.setPaused(True)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        clip = QPainterPath()
+        clip.addEllipse(r)
+        p.setClipPath(clip)
+        pix = self.movie.currentPixmap() if self.movie is not None else self.pix
+        if pix is not None and not pix.isNull():
+            sc = pix.scaled(self.size() * self.devicePixelRatioF(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            sc.setDevicePixelRatio(self.devicePixelRatioF())
+            sw, sh = sc.width() / sc.devicePixelRatio(), sc.height() / sc.devicePixelRatio()
+            p.drawPixmap(QPointF((self.width() - sw) / 2, (self.height() - sh) / 2), sc)
+        else:
+            bg = kit.Theme().accent()
+            p.fillRect(self.rect(), bg)
+            p.setPen(kit.contrast_text(bg))
+            p.setFont(font(max(8, self.height() // 2), True))
+            p.drawText(self.rect(), Qt.AlignCenter, (self.name.strip()[:1] or "?").upper())
+        p.setClipping(False)
+        c = QColor(kit.Theme().text())
+        c.setAlphaF(.35)
+        p.setPen(c)
+        p.drawEllipse(r)
+
+
+def face(path, name, px=14, size=26, bold=False) -> QWidget:
+    """A picture and a name side by side."""
+    w = QWidget()
+    lay = QHBoxLayout(w)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.setSpacing(8)
+    lay.addWidget(Avatar(path, size, name))
+    lay.addWidget(text(name, px, bold, wrap=False), 1)
+    return w
+
+
 class Page(kit.SmoothScrollArea):
     """A scrolling page with a title, over the theme's background.  ``refresh`` runs each time it's opened."""
 
@@ -240,7 +316,7 @@ class Table(Card):
             g.addWidget(q, 0, c)
         for r, cells in enumerate(rows, 1):
             for c, s in enumerate(cells):
-                q = text(s, 14, bold=lead is not None and r - 1 == lead, wrap=False)
+                q = s if isinstance(s, QWidget) else text(s, 14, bold=lead is not None and r - 1 == lead, wrap=False)
                 q.setMinimumHeight(32)
                 g.addWidget(q, r, c)
         self.lay.addLayout(g)

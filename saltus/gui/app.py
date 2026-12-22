@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import random
 import signal
 import sys
 
@@ -34,6 +35,17 @@ def pick_screen(store: Store) -> None:
     if want == "match":
         want = "light" if QColor(sk.current().kit_style.window).lightnessF() > .5 else "dark"
     set_screen(want)
+
+
+def roll_theme(store: Store, rng=random) -> None:
+    """With Random theme on: one of the ticked themes, a different one from last time when there's a choice."""
+    if not store.get("random_theme", False):
+        return
+    ids = [k for k in (store.get("random_themes") or list(sk.all_skins())) if k in sk.all_skins()]
+    now = store.get("ui_theme", sk.DEFAULT)
+    pick = [k for k in ids if k != now] or ids
+    if pick:
+        store.set("ui_theme", rng.choice(pick))
 
 
 def load_theme(store: Store) -> sk.Skin:
@@ -257,6 +269,7 @@ def main(argv=None) -> int:
     app = QApplication(argv)
     app.setWindowIcon(QIcon.fromTheme("saltus"))
     store = Store()
+    roll_theme(store)
     kit.install(app, load_theme(store).kit_style)
     win = Window(store)
     win.show()
@@ -267,4 +280,4 @@ def main(argv=None) -> int:
     return app.exec()
 
 
-__all__ = ["Window", "main", "load_theme"]
+__all__ = ["Window", "main", "load_theme", "roll_theme"]

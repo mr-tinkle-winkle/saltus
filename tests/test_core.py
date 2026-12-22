@@ -134,3 +134,54 @@ def test_bad_friend_files_are_ignored(trio):
     assert len(f1.problems) == 2
     assert [r["score"] for r in f1.board("challenge", "c")] == [7]
     assert s1.runs() == []
+
+
+def _gif(path, frames=3):
+    from PIL import Image
+    ims = [Image.new("RGB", (40, 40), (60 * i, 120, 200)) for i in range(frames)]
+    ims[0].save(path, save_all=True, append_images=ims[1:], duration=80, loop=0)
+    return path
+
+
+def test_profile_pictures_travel_with_the_file(trio, tmp_path):
+    share, ((s1, f1), (s2, f2), _) = trio
+    run(s1, mode="challenge", key="c", score=10)
+    s1.set("avatar", str(_gif(tmp_path / "me.gif")))
+    f1.publish()
+    assert (share / "mrtw.true-larp.avatar.gif").read_bytes() == (tmp_path / "me.gif").read_bytes()
+    f2.refresh()
+    assert f2.board("challenge", "c")[0]["avatar"] == share / "mrtw.true-larp.avatar.gif"
+    assert f1.board("challenge", "c")[0]["avatar"] == tmp_path / "me.gif"        # mine, straight from where I keep it
+    # a different kind of picture replaces the old one; none takes it away
+    from PIL import Image
+    Image.new("RGB", (30, 30), "red").save(tmp_path / "me.png")
+    s1.set("avatar", str(tmp_path / "me.png")); f1.publish()
+    assert not (share / "mrtw.true-larp.avatar.gif").exists() and (share / "mrtw.true-larp.avatar.png").exists()
+    s1.set("avatar", ""); f1.publish()
+    assert not list(share.glob("*.avatar.*"))
+    f2.refresh()
+    assert f2.board("challenge", "c")[0]["avatar"] is None
+    # renaming moves the picture too
+    s1.set("avatar", str(tmp_path / "me.png")); f1.publish()
+    s1.set("player_name", "max2"); f1.publish()
+    assert [p.name for p in share.glob("*.avatar.*")] == ["max2.true-larp.avatar.png"]
+
+
+def test_a_friend_file_cant_point_at_other_pictures(trio, tmp_path):
+    share, ((s1, f1), (s2, f2), _) = trio
+    f2.publish()
+    (tmp_path / "secret.png").write_bytes(b"x")
+    _gif(share / "mrtw.true-larp.avatar.gif")
+    (share / "huge.avatar.png").write_bytes(b"0")
+    for bad in ("../secret.png", str(tmp_path / "secret.png"), "apple.box.avatar.gif", "huge.avatar.png", "mrtw.true-larp.avatar.gif/../x", 5):
+        d = json.loads((share / "apple.box.json").read_text())
+        d["avatar"] = bad
+        (share / "apple.box.json").write_text(json.dumps(d))
+        f1.refresh()
+        assert f1.files["apple.box.json"]["avatar"] is None, bad
+    big = share / "apple.box.avatar.png"
+    big.write_bytes(b"0" * 12_000_001)
+    d["avatar"] = big.name
+    (share / "apple.box.json").write_text(json.dumps(d) + " ")
+    f1.refresh()
+    assert f1.files["apple.box.json"]["avatar"] is None

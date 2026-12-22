@@ -6,7 +6,7 @@ import time
 
 from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .. import __version__
 from .. import challenges as ch
@@ -17,7 +17,8 @@ from ..drills import CHECK, DRILLS, GROUPS, TRAINING
 from ..rest import BREATHS, EXERCISES
 from . import skin as sk
 from .chart import Bell, Chart, Spark
-from .parts import Button, Card, Choice, Page, Table, clear, grid, row, text
+from .demo import Preview
+from .parts import Avatar, Button, Card, Choice, Page, Table, clear, face, grid, row, text
 from .sitter import SOUNDS
 from ..totals import SETS, cuts, totals
 from .stage import IQ, Check, result, Fixed, Practice, usable
@@ -126,6 +127,7 @@ class DrillsPage(Page):
                 c = Card(True, spacing=4)
                 c.setObjectName("drill-" + d.id)
                 c.setMinimumHeight(142)
+                c.add(Preview(d, self.win.sound))
                 c.lay.addLayout(row(text(d.name, 16, True, wrap=False), None, text(d.fmt(runs[-1]["value"]) if runs else "new", 14, True, wrap=False)))
                 c.add(text(d.blurb, 13, faded=True))
                 c.lay.addStretch(1)
@@ -524,6 +526,9 @@ class FriendsPage(Page):
         for d in TRAINING:
             self.what.addItem(f"{d.name}: practice level", ("level", d.id))
         self.what.currentIndexChanged.connect(lambda *_: self.redraw())
+        self.faces = QHBoxLayout()
+        self.faces.setSpacing(10)
+        self.lay.addLayout(self.faces)
         self.lay.addLayout(row(self.what, None, Button("Open the folder", self.open_folder, 13, height=34)))
         self.box = QVBoxLayout()
         self.lay.addLayout(self.box)
@@ -548,6 +553,7 @@ class FriendsPage(Page):
         f = self.win.friends
         clear(self.banner)
         clear(self.box)
+        clear(self.faces)
         if not f.ready:
             c = Card(margins=20, spacing=10).add(text("Compare scores with friends", 18, True), text(
                 "1. Make a folder and share it with your friends in Syncthing, set to send and receive.\n"
@@ -561,6 +567,19 @@ class FriendsPage(Page):
             c.lay.addLayout(row(Button("Yes, combine them", lambda x=file: (f.link(x, True), self.redraw())),
                                 Button("No, someone else", lambda x=file: (f.link(x, False), self.redraw())), None))
             self.banner.addWidget(c)
+        if f.ready:
+            f.people()
+            seen = {}
+            for d in f.files.values():
+                seen.setdefault(d["name"].casefold(), d)
+            mine = (f.name, self.win.store.device, None)
+            for n, dev, upd in [mine] + [(d["name"], d["device"], d["updated"]) for d in seen.values() if d["name"].casefold() != f.name.casefold()]:
+                c = Card(margins=10, spacing=2)
+                c.setObjectName("face")
+                c.lay.addWidget(Avatar(f.faces.get(n) or next((d["avatar"] for d in f.files.values() if d["name"] == n and d["avatar"]), None), 56, n), 0, Qt.AlignHCenter)
+                c.add(text(n, 14, True, wrap=False, align=Qt.AlignHCenter), text("you" if upd is None else ago(upd), 12, faded=True, wrap=False, align=Qt.AlignHCenter))
+                self.faces.addWidget(c)
+            self.faces.addStretch(1)
         kind, key = self.what.currentData()
         fmt, lower = (lambda v: f"{v:.0f}"), False
         if kind == "daily":
@@ -577,7 +596,8 @@ class FriendsPage(Page):
             rows = f.board("level", drill=key)
         me = f.name or "You"
         if rows:
-            cells = [(str(i), r["name"], fmt(r["score"]), r["device"] + (f", {r['hz']:.0f} Hz" if r["hz"] else ""), ago(r["ts"])) for i, r in enumerate(rows, 1)]
+            lead = next((i for i, r in enumerate(rows) if r["name"] == me), None)
+            cells = [(str(i), face(r.get("avatar"), r["name"], 14, 26, i - 1 == lead), fmt(r["score"]), r["device"] + (f", {r['hz']:.0f} Hz" if r["hz"] else ""), ago(r["ts"])) for i, r in enumerate(rows, 1)]
             self.box.addWidget(Table(("", "Name", "Score", "Device", "When"), cells, (0, 3, 2, 4, 2), next((i for i, r in enumerate(rows) if r["name"] == me), None)))
         else:
             self.box.addWidget(Card(margins=20).add(text("Nobody has a score here yet.", 15, faded=True)))
@@ -747,6 +767,13 @@ class SettingsPage(Page):
         self.name.setPlaceholderText("What your friends see")
         self.name.editingFinished.connect(self.save_names)
         field(g, "Your name", self.name)
+        self.pic = Avatar(s.get("avatar") or None, 48, s.get("player_name", ""))
+        self.pic_path = kit.CustomLineEdit(s.get("avatar", ""))
+        self.pic_path.setPlaceholderText("A picture or a gif (a gif animates)")
+        self.pic_path.setMinimumWidth(260)
+        self.pic_path.editingFinished.connect(lambda: self.save_picture(self.pic_path.text()))
+        g.lay.addLayout(row(*self._labelled("Profile picture"), self.pic, self.pic_path, Button("Choose…", self.choose_picture, 13, height=34),
+                            Button("Clear", lambda: self.save_picture(""), 13, height=34), None))
         self.folder = text(s.get("friends_folder") or "Not chosen yet", 14, wrap=False)
         g.lay.addLayout(row(*self._labelled("Shared folder"), self.folder, None, Button("Choose…", self.choose_folder, 13, height=34), Button("Stop sharing", self.stop, 13, height=34)))
         g.add(text("Share this folder with your friends in Syncthing. Everything you do in Saltus is visible to anyone in it, practice included. Rest is left out unless you tick the box below, and so is the IQ-style test unless you allow it on the Challenges page.", 13, faded=True))
@@ -800,6 +827,21 @@ class SettingsPage(Page):
         self.look = Choice(names, sk.current().v)
         self.look.changed.connect(lambda i: win.set_theme(sk.current().id, i))
         g.lay.addLayout(row(text(f"{sk.current().name} comes in:", 14, wrap=False), self.look, None))
+        rnd = check(g, "Random theme each time Saltus opens, from these:", "random_theme", False, lambda: self._random_shown())
+        self.pool = QWidget()
+        pg = grid(6)
+        self.pool.setLayout(pg)
+        pg.setContentsMargins(26, 0, 0, 0)
+        mix = set(s.get("random_themes") or sk.all_skins())
+        self.mix = {}
+        for i, (k, cls) in enumerate(sk.all_skins().items()):
+            b = kit.CustomCheckBox(cls.name)
+            b.setChecked(k in mix)
+            b.toggled.connect(self.save_mix)
+            self.mix[k] = b
+            pg.addWidget(b, i // 4, i % 4)
+        g.add(self.pool)
+        self._random_shown(rnd.isChecked())
         check(g, "Animations", "animations", True, win.apply_motion)
         self.screen_ = Choice(["Match the theme", "Dark", "Light", "High contrast"], max(0, SCREENS.index(s.get("drill_screen", "match")) if s.get("drill_screen", "match") in SCREENS else 0))
         self.screen_.changed.connect(lambda i: (s.set("drill_screen", SCREENS[i]), win.apply_motion()))
@@ -809,6 +851,42 @@ class SettingsPage(Page):
         g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
         self.lay.addWidget(text(f"Saltus {__version__}", 12, faded=True))
         self.lay.addStretch(1)
+
+    def choose_picture(self):
+        p, _ = kit.get_open_file_name(self, "Choose a profile picture", self.pic_path.text(),
+                                      "Pictures (*.png *.jpg *.jpeg *.gif *.webp *.bmp);;All files (*)")
+        if p:
+            self.save_picture(p)
+
+    def save_picture(self, path):
+        from pathlib import Path
+        from ..friends import PICTURE_BYTES, PICTURES
+        path = path.strip()
+        q = Path(path).expanduser() if path else None
+        if q and not (q.is_file() and q.suffix.lower() in PICTURES):
+            self.pic_path.setText(self.win.store.get("avatar", ""))
+            return kit.show_message(self, "Can't use that picture", "It needs to be a png, jpg, gif, webp or bmp file.")
+        if q and q.stat().st_size > PICTURE_BYTES:
+            self.pic_path.setText(self.win.store.get("avatar", ""))
+            return kit.show_message(self, "Can't use that picture", "It's over 12 MB, which is a lot to send every friend. Try a smaller one.")
+        self.win.store.set("avatar", str(q) if q else "")
+        self.pic_path.setText(str(q) if q else "")
+        self.pic.name = self.win.store.get("player_name", "")
+        self.pic.set_path(q)
+        self.win.share()
+
+    def _random_shown(self, on=None):
+        self.pool.setVisible(bool(self.win.store.get("random_theme", False)) if on is None else on)
+
+    def save_mix(self, *_):
+        on = [k for k, b in self.mix.items() if b.isChecked()]
+        if not on:                                  # never none: keep the one just unticked
+            b = next(b for b in self.mix.values() if b is self.sender())
+            b.blockSignals(True)
+            b.setChecked(True)
+            b.blockSignals(False)
+            return
+        self.win.store.set("random_themes", on)
 
     def _sound_status(self):
         self.heard.setText(self.win.sound.describe())
@@ -829,6 +907,8 @@ class SettingsPage(Page):
         s.set("player_name", self.name.text().strip())
         s.rename_device(self.device.text())
         self.device.setText(s.device)
+        self.pic.name = s.get("player_name", "")
+        self.pic.update()
         self.win.share()
 
     def save_drills(self, *_):

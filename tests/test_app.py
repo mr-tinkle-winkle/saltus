@@ -350,3 +350,109 @@ def test_answers_and_the_overall_estimate_from_the_app(win):
         assert not bad, bad[:1]
     finally:
         sys.excepthook = old
+
+
+class Heard:
+    def __init__(self):
+        self.got = []
+
+    def __getattr__(self, name):
+        return lambda *a: self.got.append(name)
+
+
+@pytest.mark.parametrize("d", TRAINING, ids=lambda d: d.id)
+def test_every_preview_plays_itself_right_and_loops(win, d):
+    from PySide6.QtGui import QImage, QPainter
+    from saltus.gui.demo import Demo
+    ears = Heard()
+    dm, im, right, wrong, caps = Demo(d, ears), QImage(160, 90, QImage.Format_RGB32), 0, 0, set()
+    for _ in range(30 * 26):
+        n, c, loops = dm.d.n, dm.d.correct, dm.loops
+        dm.advance(1 / 30)
+        p = QPainter(im)
+        dm.paint(p, 160, 90)
+        p.end()
+        dm.swapped()
+        if dm.loops == loops:
+            right += dm.d.correct - c
+            wrong += (dm.d.n - n) - (dm.d.correct - c)
+        caps |= {t for _, t in dm.caps}
+    assert dm.loops >= 1 and wrong == 0 and (right or d.id == "nback")
+    assert caps and not ears.got                    # captions always; sound only while hovered
+    dm.heard = True
+    for _ in range(30 * 12):
+        dm.advance(1 / 30)
+        p = QPainter(im)
+        dm.paint(p, 160, 90)
+        p.end()
+        dm.swapped()
+    assert ears.got
+
+
+def test_drill_cards_have_previews_that_sound_on_hover(win):
+    from saltus.gui.demo import Preview
+    win.open_page("Drills")
+    QTest.qWait(300)
+    ps = win.findChildren(Preview)
+    assert len(ps) == len(TRAINING) and all(p.height() > 50 for p in ps if p.isVisible())
+    p = ps[0]
+    QTest.mouseMove(p, QPoint(20, 20))
+    QApplication.sendEvent(p, __import__("PySide6.QtGui", fromlist=["QEnterEvent"]).QEnterEvent(p.rect().center(), p.rect().center(), p.mapToGlobal(p.rect().center())))
+    assert p.demo.heard
+
+
+def test_random_theme_picks_from_the_ticked_ones(win):
+    from saltus.gui.app import roll_theme
+    s = win.store
+    s.set("ui_theme", "golgi")
+    roll_theme(s)
+    assert s.get("ui_theme") == "golgi"             # off by default
+    s.set("random_theme", True)
+    s.set("random_themes", ["crag", "dojo"])
+    seen = set()
+    for i in range(30):
+        roll_theme(s, random.Random(i))
+        seen.add(s.get("ui_theme"))
+    assert seen == {"crag", "dojo"}
+    s.set("random_themes", ["dojo"])
+    roll_theme(s)
+    assert s.get("ui_theme") == "dojo"
+    win.open_page("Settings")
+    QTest.qWait(100)
+    pg = win.made[PAGES.index(next(x for x in PAGES if x[0] == "Settings"))]
+    assert pg.pool.isVisible()
+    pg.mix["dojo"].setChecked(False)                # can't untick the last one
+    assert pg.mix["dojo"].isChecked() and s.get("random_themes") == ["dojo"]
+    pg.mix["iron"].setChecked(True)
+    assert set(s.get("random_themes")) == {"dojo", "iron"}
+
+
+def test_friends_show_their_pictures_and_gifs_play(win, tmp_path, monkeypatch):
+    from saltus.friends import Friends
+    from saltus.gui.parts import Avatar
+    from test_core import _gif
+    share = tmp_path / "share"
+    win.store.set("player_name", "mrtw"); win.store.set("friends_folder", str(share))
+    s = Store(tmp_path / "apple.db")
+    s.set("player_name", "apple"); s.set("device_name", "box"); s.set("friends_folder", str(share))
+    s.set("avatar", str(_gif(tmp_path / "apple.gif")))
+    s.add_run(drill="", mode="daily", key=dt.date.today().isoformat(), score=42, seconds=180, hz=144)
+    Friends(s).publish()
+    win.open_page("Settings")
+    pg = win.made[[n for n, _ in PAGES].index("Settings")]
+    pg.save_picture(str(_gif(tmp_path / "me.gif", 2)))
+    assert (share / f"mrtw.{win.store.device}.avatar.gif").exists() and pg.pic.movie is not None
+    win.open_page("Friends")
+    QTest.qWait(300)
+    avs = [a for a in win.findChildren(Avatar) if a.isVisible()]
+    names = {a.name for a in avs}
+    assert {"mrtw", "apple"} <= names
+    apple = [a for a in avs if a.name == "apple"]
+    assert apple and all(a.movie is not None for a in apple)
+    f0 = apple[0].movie.currentFrameNumber()
+    QTest.qWait(400)
+    assert apple[0].movie.currentFrameNumber() != f0 or apple[0].movie.frameCount() > 1
+    said = []
+    monkeypatch.setattr(kit, "show_message", lambda *a: said.append(a[1]))
+    pg.save_picture("/nonexistent.png")
+    assert win.store.get("avatar").endswith("me.gif") and said

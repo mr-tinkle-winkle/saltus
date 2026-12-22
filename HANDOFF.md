@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-19: 0.5.1: field of view's blots fully cover the flash; 0.5.0: an overall IQ estimate, and going back over IQ test answers.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-22: 0.6.0: looping previews on every drill card (gui/demo.py: the real drill, a small player answering for it, captions for every sound, sound only on hover), Random theme on opening, profile pictures for Friends (like afterglow's; gifs animate). 0.5.1: field of view's blots fully cover the flash; 0.5.0: an overall IQ estimate, and going back over IQ test answers.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.
@@ -69,6 +69,8 @@ has enough contrast, and that it draws with no history and with a lot.
   large areas of text colour on screen: use `lit()`.
 - The stage photographs the canvas to cross-fade, and that paints it. It must happen while the drill still exists (`_leg_done`).
   0.3.2 and 0.3.3 got this wrong and ended every drill on a black screen; tests had animations off. Keep one test with them on.
+- A new drill needs a player in gui/demo.py `plan()`, or its preview just sits there; the preview tests check every drill answers right and loops.
+- Friend pictures are <name>.<device>.avatar.<ext> beside their file; only that exact name, a picture type and up to 12 MB is ever opened.
 - Field of view's blots must be at least as bright as the dot, well over its size and on its exact spots, or he sees the after-image past them.
 - Field of view has no decoys and its mask is the same gray blot everywhere: he took the old mask's shapes for answers.
 - Totals are a chained index, not an average of levels (see the top of `totals.py`). When a drill's `rev` goes up, `cuts()` notes the

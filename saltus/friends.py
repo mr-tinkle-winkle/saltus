@@ -2,6 +2,7 @@
 something else (Syncthing) keeps that folder the same on every computer.
 
   <folder>/<name>.<device>.json       only ever written by that person's app on that device
+  <folder>/<name>.<device>.avatar.<ext>   their profile picture, if they chose one (a gif animates)
 
 One writer per file means there's never a conflict to resolve.  Files from other people are read
 into memory and checked field by field; nothing in them can touch your own history.  The exception
@@ -12,12 +13,15 @@ import json
 import math
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 
 COLS = "id ts device drill mode key level value score trials correct rt_ms hz seconds".split()
 TEXT = {"id", "device", "drill", "mode", "key"}
 MAX_BYTES = 40_000_000
+PICTURES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
+PICTURE_BYTES = 12_000_000
 
 
 def safe(s: str) -> str:
@@ -43,11 +47,23 @@ def _clean_run(r) -> "dict | None":
     return out
 
 
+def _their_picture(p: Path, av) -> "Path | None":
+    """Only a picture named after their own file, in the folder itself, of a sensible kind and size."""
+    if not isinstance(av, str) or not av.startswith(p.stem + ".avatar.") or "/" in av or "\\" in av:
+        return None
+    q = p.with_name(av)
+    try:
+        return q if q.suffix.lower() in PICTURES and q.is_file() and not q.is_symlink() and q.stat().st_size <= PICTURE_BYTES else None
+    except OSError:
+        return None
+
+
 class Friends:
     def __init__(self, store):
         self.store = store
         self.files: dict[str, dict] = {}            # file name -> {"mtime", "name", "device", "updated", "runs"}
         self.problems: list[str] = []
+        self.faces: dict = {}
 
     @property
     def folder(self) -> "Path | None":
@@ -74,7 +90,8 @@ class Friends:
         shares_rest = bool(self.store.get("share_rest", False))
         rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device) if (r["mode"] != "rest" or shares_rest) and (r["mode"] != "iq" or shares_iq)]
         path = self.folder / self.my_file()
-        data = {"saltus": 1, "name": self.name, "device": self.store.device, "updated": time.time(), "cols": COLS, "runs": rows}
+        data = {"saltus": 1, "name": self.name, "device": self.store.device, "updated": time.time(), "cols": COLS, "runs": rows,
+                "avatar": self._publish_picture(path)}
         # Syncthing skips its own temporary-file names, so a half-written file is never sent
         tmp = self.folder / f".syncthing.{path.name}.tmp"
         tmp.write_text(json.dumps(data, separators=(",", ":")))
@@ -82,8 +99,36 @@ class Friends:
         old = self.store.get("friends_last_file")
         if old and old != str(path):
             Path(old).unlink(missing_ok=True)       # renamed: take the old one away
+            for o in Path(old).parent.glob(Path(old).stem + ".avatar.*"):
+                o.unlink(missing_ok=True)
         self.store.set("friends_last_file", str(path))
         return path
+
+    def picture(self) -> "Path | None":
+        """The picture I chose, if it's still there and fit to share."""
+        a = self.store.get("avatar") or ""
+        p = Path(a).expanduser() if a else None
+        try:
+            return p if p and p.suffix.lower() in PICTURES and p.is_file() and p.stat().st_size <= PICTURE_BYTES else None
+        except OSError:
+            return None
+
+    def _publish_picture(self, path: Path) -> str:
+        src = self.picture()
+        dst = path.with_name(path.stem + ".avatar" + src.suffix.lower()) if src else None
+        for o in path.parent.glob(path.stem + ".avatar.*"):
+            if o != dst:
+                o.unlink(missing_ok=True)
+        if not src:
+            return ""
+        try:
+            if src.resolve() != dst.resolve() and (not dst.exists() or dst.read_bytes() != src.read_bytes()):
+                tmp = path.parent / f".syncthing.{dst.name}.tmp"
+                shutil.copyfile(src, tmp)
+                os.replace(tmp, dst)
+        except OSError:
+            return ""
+        return dst.name
 
     # ---- reading everyone's
     def refresh(self) -> bool:
@@ -124,7 +169,8 @@ class Friends:
         if not (isinstance(name, str) and name.strip() and isinstance(device, str)):
             raise ValueError("no name in it")
         runs = [r for r in map(_clean_run, d["runs"]) if r]
-        return {"mtime": mtime, "name": name.strip()[:40], "device": device[:40], "updated": float(d.get("updated") or 0), "runs": runs}
+        return {"mtime": mtime, "name": name.strip()[:40], "device": device[:40], "updated": float(d.get("updated") or 0), "runs": runs,
+                "avatar": _their_picture(p, d.get("avatar"))}
 
     # ---- my own other computers
     @property
@@ -153,8 +199,9 @@ class Friends:
 
     # ---- people and boards
     def people(self) -> dict[str, list[dict]]:
-        """name -> runs, mine first.  One person's computers are merged under their name."""
+        """name -> runs, mine first.  One person's computers are merged under their name.  ``faces``: name -> picture."""
         out: dict[str, list] = {self.name or "You": self.store.runs()}
+        self.faces: dict[str, "Path | None"] = {self.name or "You": self.picture()}
         for f, d in sorted(self.files.items()):
             if f in self.linked:
                 continue
@@ -164,12 +211,15 @@ class Friends:
             else:
                 n = next((x for x in out if x.casefold() == n.casefold()), n)
             out.setdefault(n, []).extend(d["runs"])
+            if d.get("avatar") and not self.faces.get(n):
+                self.faces[n] = d["avatar"]
         return out
 
     def board(self, mode: str, key: str = "", drill: str = "", lower_better=False) -> list[dict]:
         """Best first: [{name, score, device, hz, ts}]."""
         rows = []
-        for name, runs in self.people().items():
+        everyone = self.people()
+        for name, runs in everyone.items():
             if mode == "rest":
                 rs = [r for r in runs if r["mode"] == "rest" and r["ts"] > time.time() - 7 * 86400]
                 if not rs:
@@ -189,5 +239,5 @@ class Friends:
                     r = min(rs, key=lambda r: r["ts"])        # the first try is the one that counts
                 else:
                     r = (min if lower_better else max)(rs, key=lambda r: r["score"])
-            rows.append({"name": name, "score": r["score"], "device": r["device"], "hz": r["hz"], "ts": r["ts"]})
+            rows.append({"name": name, "score": r["score"], "device": r["device"], "hz": r["hz"], "ts": r["ts"], "avatar": self.faces.get(name)})
         return sorted(rows, key=lambda r: (r["score"] if lower_better else -r["score"], r["ts"]))
