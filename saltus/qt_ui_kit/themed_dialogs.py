@@ -862,32 +862,50 @@ class FilePickerDialog(ThemedDialog):
         return self.filters[max(0, self.filter_combo.currentIndex())][0]
 
 
+# The system's own file dialog (on KDE Plasma: Plasma's, with its places, previews and search), as in
+# afterglow.  Qt uses the platform's native dialog when DontUseNativeDialog isn't set, and through the
+# xdgdesktopportal platform theme (set in saltus.gui.app.use_system_file_dialogs) it goes through
+# org.freedesktop.portal.FileChooser.  FilePickerDialog above is kept but no longer used here.
+
+def _start_dir(directory: str) -> str:
+    """A start folder (or folder/suggested-name) that exists: the dialog would otherwise open in the
+    process's working directory."""
+    if not directory:
+        return str(Path.home())
+    p = Path(directory).expanduser()
+    if p.is_dir() or p.parent.is_dir() and p.parent != Path("."):
+        return str(p)
+    if not p.is_absolute():
+        return str(Path.home() / p)            # a bare suggested name: in the home folder
+    return str(Path.home())
+
+
+def _native_parent(parent):
+    # the dialog needs a window to be modal to (and, on Wayland, to be attached to)
+    return parent.window() if parent is not None else None
+
+
 def get_open_file_name(parent=None, caption: str = "", directory: str = "", filter: str = "",
                        selected_filter: str = "") -> tuple[str, str]:
-    dlg = FilePickerDialog(parent, caption, directory, filter, "open", selected_filter)
-    if dlg.exec() == QDialog.Accepted and dlg.result_paths:
-        return dlg.result_paths[0], dlg.selected_filter()
-    return "", ""
+    from PySide6.QtWidgets import QFileDialog
+    path, chosen = QFileDialog.getOpenFileName(_native_parent(parent), caption, _start_dir(directory), filter, selected_filter)
+    return (path, chosen) if path else ("", "")
 
 
 def get_open_file_names(parent=None, caption: str = "", directory: str = "", filter: str = "",
                         selected_filter: str = "") -> tuple[list[str], str]:
-    dlg = FilePickerDialog(parent, caption, directory, filter, "open_many", selected_filter)
-    if dlg.exec() == QDialog.Accepted and dlg.result_paths:
-        return list(dlg.result_paths), dlg.selected_filter()
-    return [], ""
+    from PySide6.QtWidgets import QFileDialog
+    paths, chosen = QFileDialog.getOpenFileNames(_native_parent(parent), caption, _start_dir(directory), filter, selected_filter)
+    return (list(paths), chosen) if paths else ([], "")
 
 
 def get_save_file_name(parent=None, caption: str = "", directory: str = "", filter: str = "",
                        selected_filter: str = "") -> tuple[str, str]:
-    dlg = FilePickerDialog(parent, caption, directory, filter, "save", selected_filter)
-    if dlg.exec() == QDialog.Accepted and dlg.result_paths:
-        return dlg.result_paths[0], dlg.selected_filter()
-    return "", ""
+    from PySide6.QtWidgets import QFileDialog
+    path, chosen = QFileDialog.getSaveFileName(_native_parent(parent), caption, _start_dir(directory), filter, selected_filter)
+    return (path, chosen) if path else ("", "")
 
 
 def get_existing_directory(parent=None, caption: str = "", directory: str = "") -> str:
-    dlg = FilePickerDialog(parent, caption, directory, "", "dir")
-    if dlg.exec() == QDialog.Accepted and dlg.result_paths:
-        return dlg.result_paths[0]
-    return ""
+    from PySide6.QtWidgets import QFileDialog
+    return QFileDialog.getExistingDirectory(_native_parent(parent), caption, _start_dir(directory)) or ""

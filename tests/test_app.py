@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import random
 import time
+from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
@@ -466,3 +467,30 @@ def test_friends_show_their_pictures_and_gifs_play(win, tmp_path, monkeypatch):
     QTest.qWait(200)
     shown = {l.text() for l in win.findChildren(QLabel) if l.isVisible()}
     assert "lifts on wednesdays" in shown and "trains a lot" in shown
+
+
+def test_file_pickers_are_the_systems_own(win, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from saltus.gui.app import use_system_file_dialogs
+    asked = []
+    pic = tmp_path / "me.png"
+    pic.write_bytes(b"\x89PNG\r\n\x1a\n")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a: (asked.append(("open", a[0], a[2])), (str(pic), ""))[1]))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a: (asked.append(("save", a[0], a[2])), ("", ""))[1]))
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a: (asked.append(("dir", a[0], a[2])), str(tmp_path))[1]))
+    win.open_page("Settings")
+    pg = win.made[[n for n, _ in PAGES].index("Settings")]
+    pg.choose_picture()
+    pg.choose_folder()
+    pg.export()
+    assert [k for k, *_ in asked] == ["open", "dir", "save"] and all(w is win for _, w, _ in asked)
+    assert win.store.get("avatar") == str(pic) and win.store.get("friends_folder") == str(tmp_path)
+    assert asked[2][2].endswith("saltus-backup.json") and asked[2][2].startswith(str(Path.home()))
+    for before, after in (("", "xdgdesktopportal"), ("kde", "xdgdesktopportal"), ("qt6ct", "qt6ct")):
+        monkeypatch.setenv("QT_QPA_PLATFORMTHEME", before)
+        use_system_file_dialogs()
+        assert __import__("os").environ["QT_QPA_PLATFORMTHEME"] == after
+    monkeypatch.setenv("QT_QPA_PLATFORMTHEME", "")
+    monkeypatch.setenv("SALTUS_NATIVE_DIALOGS", "0")
+    use_system_file_dialogs()
+    assert __import__("os").environ["QT_QPA_PLATFORMTHEME"] == ""

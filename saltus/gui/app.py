@@ -256,6 +256,20 @@ def sound_test() -> int:
     return 0 if ok else 1
 
 
+def use_system_file_dialogs() -> None:
+    """File pickers are the desktop's own (Plasma's on KDE), through the XDG desktop portal, as in
+    afterglow.  Qt's "xdgdesktopportal" platform theme is part of Qt itself, so it always loads; it sends
+    file dialogs to the portal and keeps the desktop's normal look for everything else.  Without it Qt
+    only shows Plasma's dialog if KDE's own Qt plugin loads, which it doesn't when Plasma was built
+    against a different Qt than Saltus.  A theme you chose (qt6ct, ...) is left alone;
+    SALTUS_NATIVE_DIALOGS=0 turns this off.  With no portal running, Qt falls back by itself."""
+    import os
+    if not sys.platform.startswith("linux") or os.environ.get("SALTUS_NATIVE_DIALOGS") == "0":
+        return
+    if os.environ.get("QT_QPA_PLATFORMTHEME", "").strip().lower() in ("", "kde", "gnome", "gtk3", "xdgdesktopportal"):
+        os.environ["QT_QPA_PLATFORMTHEME"] = "xdgdesktopportal"
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv if argv is None else argv)
     if "--version" in argv:
@@ -264,6 +278,7 @@ def main(argv=None) -> int:
         return 0
     if "--sound-test" in argv:
         return sound_test()
+    use_system_file_dialogs()
     QApplication.setApplicationName("saltus")
     QApplication.setDesktopFileName("saltus")
     app = QApplication(argv)
