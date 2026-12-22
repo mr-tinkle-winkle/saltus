@@ -185,3 +185,17 @@ def test_a_friend_file_cant_point_at_other_pictures(trio, tmp_path):
     (share / "apple.box.json").write_text(json.dumps(d) + " ")
     f1.refresh()
     assert f1.files["apple.box.json"]["avatar"] is None
+
+
+def test_descriptions_are_shared_and_kept_tidy(trio):
+    share, ((s1, f1), (s2, f2), _) = trio
+    s1.set("description", "climbs  things\nand trains\u202e here")
+    f1.publish()
+    f2.refresh()
+    assert f2.files["mrtw.true-larp.json"]["description"] == "climbs things and trains here"
+    d = json.loads((share / "mrtw.true-larp.json").read_text())
+    for bad, want in ((5, ""), (None, ""), ("x" * 500, "x" * 160), ("a\x00b\tc", "a b c")):
+        d["description"] = bad
+        (share / "mrtw.true-larp.json").write_text(json.dumps(d) + " " * len(str(bad)))
+        f2.refresh()
+        assert f2.files["mrtw.true-larp.json"]["description"] == want

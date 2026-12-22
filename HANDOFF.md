@@ -1,6 +1,6 @@
 # Handoff
 
-Read this first if you're a new Claude picking Saltus up. State as of 2026-12-22: 0.6.0: looping previews on every drill card (gui/demo.py: the real drill, a small player answering for it, captions for every sound, sound only on hover), Random theme on opening, profile pictures for Friends (like afterglow's; gifs animate). 0.5.1: field of view's blots fully cover the flash; 0.5.0: an overall IQ estimate, and going back over IQ test answers.
+Read this first if you're a new Claude picking Saltus up. State as of 2026-12-22: 0.6.1: looping previews on every drill card (gui/demo.py: the real drill, a small player answering for it, captions for every sound, sound only on hover), Random theme on opening, profile pictures and descriptions for Friends (like afterglow's; gifs animate; descriptions one plain line, 160 characters). 0.5.1: field of view's blots fully cover the flash; 0.5.0: an overall IQ estimate, and going back over IQ test answers.
 
 ## What the owner asked for
 - A training *tool*, not a game: no ranks, no unlocks. Desktop only, NixOS only. No VR.

@@ -114,7 +114,7 @@ instead of the logic.
 There's no server. Each person's app writes one file into a shared folder and Syncthing does the rest.
 
 1. Make a folder and share it with your friends in Syncthing, set to send and receive.
-2. In Settings, pick a name and choose that folder. Add a profile picture if you like (a gif animates).
+2. In Settings, pick a name and choose that folder. Add a profile picture (a gif animates) and a one-line description if you like.
 
 Your file is `<name>.<device>.json`, so two of your own computers never fight over one file; friends see
 them combined under your name. **Everything you do in Saltus is visible to anyone in that folder,

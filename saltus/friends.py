@@ -47,6 +47,18 @@ def _clean_run(r) -> "dict | None":
     return out
 
 
+ABOUT = 160
+
+
+def about(s) -> str:
+    """A profile description: plain text on one line, nothing hidden in it, and short."""
+    if not isinstance(s, str):
+        return ""
+    s = "".join(c if c.isprintable() else " " for c in s)
+    s = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]", "", s)
+    return " ".join(s.split())[:ABOUT]
+
+
 def _their_picture(p: Path, av) -> "Path | None":
     """Only a picture named after their own file, in the folder itself, of a sensible kind and size."""
     if not isinstance(av, str) or not av.startswith(p.stem + ".avatar.") or "/" in av or "\\" in av:
@@ -75,6 +87,10 @@ class Friends:
         return (self.store.get("player_name") or "").strip()
 
     @property
+    def description(self) -> str:
+        return about(self.store.get("description") or "")
+
+    @property
     def ready(self) -> bool:
         return bool(self.name and self.folder)
 
@@ -91,7 +107,7 @@ class Friends:
         rows = [[r[c] for c in COLS] for r in self.store.runs(device=self.store.device) if (r["mode"] != "rest" or shares_rest) and (r["mode"] != "iq" or shares_iq)]
         path = self.folder / self.my_file()
         data = {"saltus": 1, "name": self.name, "device": self.store.device, "updated": time.time(), "cols": COLS, "runs": rows,
-                "avatar": self._publish_picture(path)}
+                "avatar": self._publish_picture(path), "description": self.description}
         # Syncthing skips its own temporary-file names, so a half-written file is never sent
         tmp = self.folder / f".syncthing.{path.name}.tmp"
         tmp.write_text(json.dumps(data, separators=(",", ":")))
@@ -170,7 +186,7 @@ class Friends:
             raise ValueError("no name in it")
         runs = [r for r in map(_clean_run, d["runs"]) if r]
         return {"mtime": mtime, "name": name.strip()[:40], "device": device[:40], "updated": float(d.get("updated") or 0), "runs": runs,
-                "avatar": _their_picture(p, d.get("avatar"))}
+                "avatar": _their_picture(p, d.get("avatar")), "description": about(d.get("description"))}
 
     # ---- my own other computers
     @property

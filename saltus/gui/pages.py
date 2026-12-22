@@ -526,8 +526,7 @@ class FriendsPage(Page):
         for d in TRAINING:
             self.what.addItem(f"{d.name}: practice level", ("level", d.id))
         self.what.currentIndexChanged.connect(lambda *_: self.redraw())
-        self.faces = QHBoxLayout()
-        self.faces.setSpacing(10)
+        self.faces = grid(10)
         self.lay.addLayout(self.faces)
         self.lay.addLayout(row(self.what, None, Button("Open the folder", self.open_folder, 13, height=34)))
         self.box = QVBoxLayout()
@@ -572,14 +571,23 @@ class FriendsPage(Page):
             seen = {}
             for d in f.files.values():
                 seen.setdefault(d["name"].casefold(), d)
-            mine = (f.name, self.win.store.device, None)
-            for n, dev, upd in [mine] + [(d["name"], d["device"], d["updated"]) for d in seen.values() if d["name"].casefold() != f.name.casefold()]:
+            mine = (f.name, None, f.description)
+            for n, upd, about in [mine] + [(d["name"], d["updated"], next((x["description"] for x in f.files.values() if x["name"] == d["name"] and x["description"]), ""))
+                                           for d in seen.values() if d["name"].casefold() != f.name.casefold()]:
                 c = Card(margins=10, spacing=2)
                 c.setObjectName("face")
+                c.setFixedWidth(170)
                 c.lay.addWidget(Avatar(f.faces.get(n) or next((d["avatar"] for d in f.files.values() if d["name"] == n and d["avatar"]), None), 56, n), 0, Qt.AlignHCenter)
-                c.add(text(n, 14, True, wrap=False, align=Qt.AlignHCenter), text("you" if upd is None else ago(upd), 12, faded=True, wrap=False, align=Qt.AlignHCenter))
-                self.faces.addWidget(c)
-            self.faces.addStretch(1)
+                c.add(text(n, 14, True, wrap=False, align=Qt.AlignHCenter))
+                if about:
+                    c.add(text(about, 12, align=Qt.AlignHCenter))
+                c.lay.addStretch(1)
+                c.add(text("you" if upd is None else ago(upd), 12, faded=True, wrap=False, align=Qt.AlignHCenter))
+                if about:
+                    c.setToolTip(about)
+                k = self.faces.count()
+                self.faces.addWidget(c, k // 7, k % 7)
+            self.faces.setColumnStretch(7, 1)
         kind, key = self.what.currentData()
         fmt, lower = (lambda v: f"{v:.0f}"), False
         if kind == "daily":
@@ -772,6 +780,12 @@ class SettingsPage(Page):
         self.pic_path.setPlaceholderText("A picture or a gif (a gif animates)")
         self.pic_path.setMinimumWidth(260)
         self.pic_path.editingFinished.connect(lambda: self.save_picture(self.pic_path.text()))
+        self.about = kit.CustomLineEdit(s.get("description", ""))
+        self.about.setPlaceholderText("A line about you, for your friends")
+        self.about.setMaxLength(160)
+        self.about.setMinimumWidth(420)
+        self.about.editingFinished.connect(self.save_about)
+        field(g, "Description", self.about, "wide")
         g.lay.addLayout(row(*self._labelled("Profile picture"), self.pic, self.pic_path, Button("Choose…", self.choose_picture, 13, height=34),
                             Button("Clear", lambda: self.save_picture(""), 13, height=34), None))
         self.folder = text(s.get("friends_folder") or "Not chosen yet", 14, wrap=False)
@@ -851,6 +865,14 @@ class SettingsPage(Page):
         g.lay.addLayout(row(Button("Export a backup…", self.export, 13), Button("Export a spreadsheet…", self.export_csv, 13), Button("Import a backup…", self.import_, 13), None))
         self.lay.addWidget(text(f"Saltus {__version__}", 12, faded=True))
         self.lay.addStretch(1)
+
+    def save_about(self):
+        from ..friends import about
+        t = about(self.about.text())
+        self.about.setText(t)
+        if t != (self.win.store.get("description") or ""):
+            self.win.store.set("description", t)
+            self.win.share()
 
     def choose_picture(self):
         p, _ = kit.get_open_file_name(self, "Choose a profile picture", self.pic_path.text(),

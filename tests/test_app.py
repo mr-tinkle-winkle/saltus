@@ -1,12 +1,13 @@
 """The window, driven with real events."""
 import datetime as dt
+import json
 import random
 import time
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from saltus import challenges as ch
 from saltus import iq
@@ -436,6 +437,7 @@ def test_friends_show_their_pictures_and_gifs_play(win, tmp_path, monkeypatch):
     s = Store(tmp_path / "apple.db")
     s.set("player_name", "apple"); s.set("device_name", "box"); s.set("friends_folder", str(share))
     s.set("avatar", str(_gif(tmp_path / "apple.gif")))
+    s.set("description", "lifts on wednesdays")
     s.add_run(drill="", mode="daily", key=dt.date.today().isoformat(), score=42, seconds=180, hz=144)
     Friends(s).publish()
     win.open_page("Settings")
@@ -456,3 +458,11 @@ def test_friends_show_their_pictures_and_gifs_play(win, tmp_path, monkeypatch):
     monkeypatch.setattr(kit, "show_message", lambda *a: said.append(a[1]))
     pg.save_picture("/nonexistent.png")
     assert win.store.get("avatar").endswith("me.gif") and said
+    pg.about.setText("  trains   a lot ")
+    pg.save_about()
+    assert win.store.get("description") == "trains a lot"
+    assert json.loads((share / f"mrtw.{win.store.device}.json").read_text())["description"] == "trains a lot"
+    win.open_page("Friends")
+    QTest.qWait(200)
+    shown = {l.text() for l in win.findChildren(QLabel) if l.isVisible()}
+    assert "lifts on wednesdays" in shown and "trains a lot" in shown
