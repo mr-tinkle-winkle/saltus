@@ -137,9 +137,15 @@ def test_bad_friend_files_are_ignored(trio):
 
 
 def _gif(path, frames=3):
-    from PIL import Image
-    ims = [Image.new("RGB", (40, 40), (60 * i, 120, 200)) for i in range(frames)]
-    ims[0].save(path, save_all=True, append_images=ims[1:], duration=80, loop=0)
+    """A tiny animated gif, written by hand so the tests need nothing beyond Python."""
+    out = bytearray(b"GIF89a\x01\x00\x01\x00\xf0\x00\x00" + bytes((40, 90, 200, 230, 120, 60)))
+    out += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    for i in range(frames):
+        out += b"\x21\xf9\x04\x00\x08\x00\x00\x00"                     # 80 ms
+        out += b"\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00"
+        out += b"\x02\x02\x44\x01\x00" if i % 2 == 0 else b"\x02\x02\x4c\x01\x00"
+    out += b"\x3b"
+    path.write_bytes(bytes(out))
     return path
 
 
@@ -153,8 +159,7 @@ def test_profile_pictures_travel_with_the_file(trio, tmp_path):
     assert f2.board("challenge", "c")[0]["avatar"] == share / "mrtw.true-larp.avatar.gif"
     assert f1.board("challenge", "c")[0]["avatar"] == tmp_path / "me.gif"        # mine, straight from where I keep it
     # a different kind of picture replaces the old one; none takes it away
-    from PIL import Image
-    Image.new("RGB", (30, 30), "red").save(tmp_path / "me.png")
+    (tmp_path / "me.png").write_bytes(b"\x89PNG\r\n\x1a\n not checked here")
     s1.set("avatar", str(tmp_path / "me.png")); f1.publish()
     assert not (share / "mrtw.true-larp.avatar.gif").exists() and (share / "mrtw.true-larp.avatar.png").exists()
     s1.set("avatar", ""); f1.publish()
