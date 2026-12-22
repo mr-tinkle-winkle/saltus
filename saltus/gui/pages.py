@@ -528,7 +528,11 @@ class FriendsPage(Page):
         self.what.currentIndexChanged.connect(lambda *_: self.redraw())
         self.faces = grid(10)
         self.lay.addLayout(self.faces)
-        self.lay.addLayout(row(self.what, None, Button("Open the folder", self.open_folder, 13, height=34)))
+        self.viewing = None                         # whose profile is open, or None for the boards
+        self.bar = QWidget()
+        self.bar.setLayout(row(self.what, None, Button("Open the folder", self.open_folder, 13, height=34)))
+        self.bar.layout().setContentsMargins(0, 0, 0, 0)
+        self.lay.addWidget(self.bar)
         self.box = QVBoxLayout()
         self.lay.addLayout(self.box)
         self.lay.addStretch(1)
@@ -574,8 +578,9 @@ class FriendsPage(Page):
             mine = (f.name, None, f.description)
             for n, upd, about in [mine] + [(d["name"], d["updated"], next((x["description"] for x in f.files.values() if x["name"] == d["name"] and x["description"]), ""))
                                            for d in seen.values() if d["name"].casefold() != f.name.casefold()]:
-                c = Card(margins=10, spacing=2)
+                c = Card(True, margins=10, spacing=2)
                 c.setObjectName("face")
+                c.clicked.connect(lambda n=n: self.open_profile(n))
                 c.setFixedWidth(170)
                 c.lay.addWidget(Avatar(f.faces.get(n) or next((d["avatar"] for d in f.files.values() if d["name"] == n and d["avatar"]), None), 56, n), 0, Qt.AlignHCenter)
                 c.add(text(n, 14, True, wrap=False, align=Qt.AlignHCenter))
@@ -583,11 +588,18 @@ class FriendsPage(Page):
                     c.add(text(about, 12, align=Qt.AlignHCenter))
                 c.lay.addStretch(1)
                 c.add(text("you" if upd is None else ago(upd), 12, faded=True, wrap=False, align=Qt.AlignHCenter))
-                if about:
-                    c.setToolTip(about)
+                c.setToolTip((about + "\n\n" if about else "") + "Click to see their scores and PBs")
                 k = self.faces.count()
                 self.faces.addWidget(c, k // 7, k % 7)
             self.faces.setColumnStretch(7, 1)
+        everyone = f.people() if f.ready else {}
+        if self.viewing is not None and self.viewing not in everyone:
+            self.viewing = None
+        self.bar.setVisible(self.viewing is None)
+        if self.viewing is not None:
+            self.profile(self.viewing, everyone[self.viewing])
+            self.foot.setText("")
+            return
         kind, key = self.what.currentData()
         fmt, lower = (lambda v: f"{v:.0f}"), False
         if kind == "daily":
@@ -616,6 +628,110 @@ class FriendsPage(Page):
         if f.problems:
             bits.append("Skipped: " + "; ".join(f.problems))
         self.foot.setText("\n".join(bits))
+
+
+    def open_profile(self, name):
+        self.viewing = name
+        self.redraw()
+        self.verticalScrollBar().setValue(0)
+
+    def profile(self, name, runs):
+        """Everything of one person's: their bests, where each drill stands, and what they did last."""
+        f = self.win.friends
+        me = name == (f.name or "You")
+        info = next((d for d in f.files.values() if d["name"] == name), None)
+        about = f.description if me else (info or {}).get("description", "")
+        head = Card(margins=18, spacing=6)
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        top.addWidget(Avatar(f.faces.get(name), 88, name))
+        col = QVBoxLayout()
+        col.setSpacing(4)
+        col.addWidget(text(name + ("  (you)" if me else ""), 22, True, wrap=False))
+        if about:
+            col.addWidget(text(about, 14))
+        devices = sorted({r["device"] for r in runs if r.get("device")})
+        bits = [f"{len([r for r in runs if r['mode'] != 'leg'])} runs"] + ([", ".join(devices)] if devices else [])
+        if not me and info:
+            bits.append(f"updated {ago(info['updated'])}")
+        col.addWidget(text("  ·  ".join(bits), 13, faded=True))
+        col.addStretch(1)
+        top.addLayout(col, 1)
+        top.addWidget(Button("Back to the boards", self.close_profile, 13, height=34), 0, Qt.AlignTop)
+        head.lay.addLayout(top)
+        self.box.addWidget(head)
+
+        best = []
+        for c in ch.CHALLENGES:
+            rs = [r for r in runs if r["mode"] == "challenge" and r["key"] == c.id and r["score"] is not None]
+            if rs:
+                b = (min if c.lower_better else max)(rs, key=lambda r: r["score"])
+                last = max(rs, key=lambda r: r["ts"])
+                what = c.name if c.kind == "gauntlet" else f"{DRILLS[c.legs[0][0]].name}: {c.name}"
+                best.append((what, c.fmt(b["score"]), c.fmt(last["score"]), str(len(rs)), b["device"], ago(b["ts"])))
+        daily = [r for r in runs if r["mode"] == "daily" and r["score"] is not None]
+        if daily:
+            first = {}
+            for r in sorted(daily, key=lambda r: r["ts"]):
+                first.setdefault(r["key"], r)          # only the first try of a day counts
+            b, last = max(first.values(), key=lambda r: r["score"]), max(first.values(), key=lambda r: r["key"])
+            best.insert(0, ("Daily", f"{b['score']:.0f}", f"{last['score']:.0f}", str(len(first)), b["device"], ago(b["ts"])))
+        iqs = [r for r in runs if r["mode"] == "iq" and r["score"] is not None]
+        if iqs:
+            b, last = max(iqs, key=lambda r: r["score"]), max(iqs, key=lambda r: r["ts"])
+            best.append(("IQ-style test (for fun)", f"{b['score']:.0f}", f"{last['score']:.0f}", str(len(iqs)), b["device"], ago(b["ts"])))
+        self.box.addWidget(text("Personal bests", 17, True))
+        if best:
+            self.box.addWidget(Table(("", "Best", "Latest", "Tries", "Device", "Best set"), best, (5, 2, 2, 1, 3, 2)))
+        else:
+            self.box.addWidget(Card(margins=16).add(text("No challenges played yet.", 14, faded=True)))
+
+        levels = []
+        for d in TRAINING:
+            rs = sorted((r for r in runs if r["drill"] == d.id and r["mode"] in ("practice", "mixed") and r["level"] is not None), key=lambda r: r["ts"])
+            if rs:
+                now = sum(r["level"] for r in rs[-3:]) / len(rs[-3:])
+                top_ = max(rs, key=lambda r: r["level"])
+                levels.append((d.name, d.fmt(d.value(now)), d.fmt(d.value(top_["level"])), str(len(rs)), ago(rs[-1]["ts"])))
+        self.box.addWidget(text("Drills", 17, True))
+        if levels:
+            self.box.addWidget(Table(("", "Now", "Best ever", "Runs", "Last"), levels, (5, 2, 2, 1, 2)))
+        else:
+            self.box.addWidget(Card(margins=16).add(text("No practice yet.", 14, faded=True)))
+        rest = [r for r in runs if r["mode"] == "rest"]
+        if rest:
+            week = sum(r["seconds"] or 0 for r in rest if r["ts"] > time.time() - 7 * 86400) / 60
+            self.box.addWidget(text(f"Rest: {week:.0f} minutes in the last 7 days, {sum(r['seconds'] or 0 for r in rest) / 60:.0f} in all.", 14, faded=True))
+
+        recent = []
+        for r in sorted((r for r in runs if r["mode"] != "leg"), key=lambda r: -r["ts"])[:20]:
+            m = r["mode"]
+            if m == "challenge" and r["key"] in ch.BY_ID:
+                c = ch.BY_ID[r["key"]]
+                what, sc = (c.name if c.kind == "gauntlet" else f"{DRILLS[c.legs[0][0]].name}: {c.name}"), c.fmt(r["score"]) if r["score"] is not None else ""
+            elif m == "daily":
+                what, sc = "Daily", f"{r['score']:.0f}" if r["score"] is not None else ""
+            elif m == "iq":
+                what, sc = "IQ-style test", f"{r['score']:.0f}" if r["score"] is not None else ""
+            elif m == "rest":
+                what, sc = "Rest", f"{(r['seconds'] or 0) / 60:.0f} min"
+            elif m == "check":
+                what, sc = "Transfer check: " + (DRILLS[r["drill"]].name if r["drill"] in DRILLS else r["drill"]), f"{r['score']:.0f}" if r["score"] is not None else ""
+            elif r["drill"] in DRILLS:
+                d = DRILLS[r["drill"]]
+                what, sc = d.name, d.fmt(r["value"]) if r["value"] is not None else ""
+            else:
+                continue
+            recent.append((what, sc, r["device"], ago(r["ts"])))
+        self.box.addWidget(text("Most recent", 17, True))
+        if recent:
+            self.box.addWidget(Table(("", "Score", "Device", "When"), recent, (5, 2, 3, 2)))
+        else:
+            self.box.addWidget(Card(margins=16).add(text("Nothing yet.", 14, faded=True)))
+
+    def close_profile(self):
+        self.viewing = None
+        self.redraw()
 
 
 class RestPage(Page):

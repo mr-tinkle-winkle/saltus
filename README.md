@@ -117,7 +117,7 @@ There's no server. Each person's app writes one file into a shared folder and Sy
 2. In Settings, pick a name and choose that folder. Add a profile picture (a gif animates) and a one-line description if you like.
 
 Your file is `<name>.<device>.json`, so two of your own computers never fight over one file; friends see
-them combined under your name. **Everything you do in Saltus is visible to anyone in that folder,
+them combined under your name. Click anyone's card to see all their bests and latest scores. **Everything you do in Saltus is visible to anyone in that folder,
 practice included.** The exception is Rest, which is left out unless you choose to share it.
 Your picture goes beside it as `<name>.<device>.avatar.<ext>` (up to 12 MB).
 

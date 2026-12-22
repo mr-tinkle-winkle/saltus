@@ -494,3 +494,30 @@ def test_file_pickers_are_the_systems_own(win, tmp_path, monkeypatch):
     monkeypatch.setenv("SALTUS_NATIVE_DIALOGS", "0")
     use_system_file_dialogs()
     assert __import__("os").environ["QT_QPA_PLATFORMTHEME"] == ""
+
+
+def test_clicking_a_friend_shows_their_bests_and_latest(win, tmp_path):
+    from saltus.friends import Friends
+    from saltus.gui.parts import Card
+    share = tmp_path / "share"
+    win.store.set("player_name", "mrtw"); win.store.set("friends_folder", str(share))
+    s = Store(tmp_path / "apple.db")
+    s.set("player_name", "apple"); s.set("device_name", "box"); s.set("friends_folder", str(share)); s.set("description", "lifts")
+    c = ch.CHALLENGES[1]
+    for sc, t in ((30, 100.0), (55, 200.0), (40, 300.0)):
+        s.add_run(drill=c.legs[0][0], mode="challenge", key=c.id, score=sc, seconds=120, hz=144, ts=time.time() - 9000 + t)
+    s.add_run(drill="logic", mode="practice", level=40, value=40, seconds=90, hz=144)
+    Friends(s).publish()
+    win.share()
+    win.open_page("Friends")
+    pg = win.made[[n for n, _ in PAGES].index("Friends")]
+    QTest.qWait(200)
+    card = next(x for x in win.findChildren(Card) if x.objectName() == "face" and x.isVisible() and "lifts" in x.toolTip())
+    QTest.mouseClick(card, Qt.LeftButton)
+    QTest.qWait(100)
+    shown = [l.text() for l in pg.findChildren(QLabel) if l.isVisible()]
+    assert pg.viewing == "apple" and not pg.bar.isVisible()
+    assert "Personal bests" in shown and "Most recent" in shown and c.fmt(55) in shown and c.fmt(40) in shown
+    assert "Does it follow?" in shown
+    pg.close_profile()
+    assert pg.viewing is None and pg.bar.isVisible()
